@@ -1,0 +1,239 @@
+//! Mods: the files that replace or add to Roblox's content. The same list is
+//! used by every engine; each engine decides where the files go (the Windows
+//! / macOS install folder, or Sober's asset_overlay).
+//!
+//! Order matters: generated recolours first, then presets, then the custom
+//! font, then your own Mods folder (which wins over everything).
+
+use crate::{paths, settings::Settings};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Relative path (forward slashes, from the content root) → file bytes.
+pub type ModSet = BTreeMap<String, Vec<u8>>;
+
+pub fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p).into_iter().map(|r| Path::new(&e.file_name()).join(r)));
+        } else {
+            out.push(PathBuf::from(e.file_name()));
+        }
+    }
+    out
+}
+
+pub fn rel_str(p: &Path) -> String {
+    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
+pub fn cursor_presets() -> Vec<String> {
+    let dir = paths::resources().join("mods/Cursor");
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into()).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn preset_files(s: &Settings) -> Vec<(String, PathBuf)> {
+    let p = paths::resources().join("mods");
+    let m = &s.mods;
+    let mut files = vec![];
+    if let Some(c) = &m.cursor {
+        let cdir = p.join("Cursor").join(c);
+        for f in ["ArrowCursor.png", "ArrowFarCursor.png", "ArrowCursorDecalDrag.png", "IBeamCursor.png"] {
+            if cdir.join(f).exists() {
+                files.push((format!("content/textures/Cursors/KeyboardMouse/{f}"), cdir.join(f)));
+            }
+        }
+    }
+    if m.old_sounds {
+        files.push(("content/sounds/ouch.ogg".into(), p.join("Sounds/OldDeath.ogg")));
+        files.push(("content/sounds/action_footsteps_plastic.mp3".into(), p.join("Sounds/OldWalk.mp3")));
+        files.push(("content/sounds/action_jump.mp3".into(), p.join("Sounds/OldJump.mp3")));
+        files.push(("content/sounds/action_get_up.mp3".into(), p.join("Sounds/OldGetUp.mp3")));
+    }
+    if m.mute_landing_sound {
+        files.push(("content/sounds/action_jump_land.mp3".into(), p.join("Sounds/Empty.mp3")));
+    }
+    if m.old_avatar_background {
+        files.push(("ExtraContent/places/Mobile.rbxl".into(), p.join("OldAvatarBackground.rbxl")));
+    }
+    files
+}
+
+/// Where to read stock font family files from, for the custom-font mod.
+pub enum FontSource<'a> {
+    Dir(&'a Path),
+    Apk(&'a Path),
+    None,
+}
+
+fn font_families(src: FontSource) -> Vec<(String, Vec<u8>)> {
+    match src {
+        FontSource::Dir(root) => {
+            let dir = root.join("content/fonts/families");
+            std::fs::read_dir(dir)
+                .map(|rd| {
+                    rd.flatten()
+                        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+                        .filter_map(|e| Some((e.file_name().to_string_lossy().into(), std::fs::read(e.path()).ok()?)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        FontSource::Apk(apk) => {
+            let Ok(f) = std::fs::File::open(apk) else { return vec![] };
+            let Ok(mut z) = zip::ZipArchive::new(f) else { return vec![] };
+            let names: Vec<String> = z
+                .file_names()
+                .filter_map(|n| n.ok().map(|c| c.into_owned()))
+                .filter(|n| n.starts_with("assets/content/fonts/families/") && n.ends_with(".json"))
+                .collect();
+            let mut out = vec![];
+            for n in names {
+                if let Ok(mut e) = z.by_name(&n) {
+                    let mut buf = vec![];
+                    if std::io::Read::read_to_end(&mut e, &mut buf).is_ok() {
+                        out.push((n.rsplit('/').next().unwrap_or(&n).to_string(), buf));
+                    }
+                }
+            }
+            out
+        }
+        FontSource::None => vec![],
+    }
+}
+
+/// Build the full set of mod files for a launch.
+pub fn collect(s: &Settings, generated: Option<&Path>, fonts: FontSource) -> ModSet {
+    let mut set = ModSet::new();
+    if let Some(gen_dir) = generated {
+        for rel in walk(gen_dir) {
+            if let Ok(b) = std::fs::read(gen_dir.join(&rel)) {
+                set.insert(rel_str(&rel), b);
+            }
+        }
+    }
+    for (rel, src) in preset_files(s) {
+        if let Ok(b) = std::fs::read(&src) {
+            set.insert(rel, b);
+        }
+    }
+    if s.mods.custom_font.is_some() {
+        if let Ok(font) = std::fs::read(paths::custom_font()) {
+            set.insert("content/fonts/CustomFont.ttf".into(), font);
+            for (name, json) in font_families(fonts) {
+                let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&json) else { continue };
+                if let Some(faces) = v["faces"].as_array_mut() {
+                    for f in faces {
+                        f["assetId"] = "rbxasset://fonts/CustomFont.ttf".into();
+                    }
+                }
+                if let Ok(b) = serde_json::to_vec(&v) {
+                    set.insert(format!("content/fonts/families/{name}"), b);
+                }
+            }
+        }
+    }
+    let user = paths::mods();
+    for rel in walk(&user) {
+        if let Ok(b) = std::fs::read(user.join(&rel)) {
+            set.insert(rel_str(&rel), b);
+        }
+    }
+    set
+}
+
+// ── Applying to an install folder (Windows / macOS player) ──────────────────
+// Every launch starts from the stock install: files Ruvai replaced are backed
+// up once under .ruvai-original and restored before mods are applied again,
+// and files Ruvai added are removed. Turning a mod off really turns it off.
+
+const BACKUP: &str = ".ruvai-original";
+const ADDED: &str = "added.json";
+
+fn restore_stock(root: &Path) {
+    let backup = root.join(BACKUP);
+    if !backup.exists() {
+        return;
+    }
+    if let Ok(text) = std::fs::read_to_string(backup.join(ADDED)) {
+        for rel in serde_json::from_str::<Vec<String>>(&text).unwrap_or_default() {
+            let _ = std::fs::remove_file(root.join(&rel));
+        }
+    }
+    for rel in walk(&backup) {
+        if rel_str(&rel) == ADDED {
+            continue;
+        }
+        let target = root.join(&rel);
+        if let Some(d) = target.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::copy(backup.join(&rel), &target);
+    }
+    let _ = std::fs::remove_dir_all(&backup);
+}
+
+pub fn apply_to_install(root: &Path, set: &ModSet) -> std::io::Result<()> {
+    restore_stock(root);
+    let backup = root.join(BACKUP);
+    let mut added = vec![];
+    for (rel, data) in set {
+        if rel.contains("..") {
+            continue;
+        }
+        let target = root.join(rel);
+        if target.exists() {
+            let saved = backup.join(rel);
+            if !saved.exists() {
+                std::fs::create_dir_all(saved.parent().unwrap())?;
+                std::fs::copy(&target, &saved)?;
+            }
+        } else {
+            added.push(rel.clone());
+        }
+        std::fs::create_dir_all(target.parent().unwrap())?;
+        std::fs::write(&target, data)?;
+    }
+    if !added.is_empty() || backup.exists() {
+        std::fs::create_dir_all(&backup)?;
+        std::fs::write(backup.join(ADDED), serde_json::to_vec(&added)?)?;
+    }
+    Ok(())
+}
+
+// ── Applying to an overlay folder (Sober) ───────────────────────────────────
+// The overlay only ever holds mod files, so it is rebuilt from scratch, but
+// only files Ruvai wrote last time are removed (a list is kept), so files a
+// user placed there by hand survive.
+
+const OVERLAY_LIST: &str = ".ruvai-overlay.json";
+
+pub fn apply_to_overlay(overlay: &Path, set: &ModSet) -> std::io::Result<()> {
+    std::fs::create_dir_all(overlay)?;
+    let list_path = overlay.join(OVERLAY_LIST);
+    if let Ok(text) = std::fs::read_to_string(&list_path) {
+        for rel in serde_json::from_str::<Vec<String>>(&text).unwrap_or_default() {
+            if !set.contains_key(&rel) {
+                let _ = std::fs::remove_file(overlay.join(&rel));
+            }
+        }
+    }
+    for (rel, data) in set {
+        if rel.contains("..") {
+            continue;
+        }
+        let target = overlay.join(rel);
+        std::fs::create_dir_all(target.parent().unwrap())?;
+        if std::fs::read(&target).ok().as_deref() != Some(data.as_slice()) {
+            std::fs::write(&target, data)?;
+        }
+    }
+    std::fs::write(list_path, serde_json::to_vec(&set.keys().collect::<Vec<_>>())?)
+}

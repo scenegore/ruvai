@@ -1,0 +1,37 @@
+[package]
+name = "ruvai-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+aes-gcm = "0.11.1"
+anyhow = "1.0.105"
+base64 = "0.23.1"
+chrono = { version = "0.4.46", features = ["serde"] }
+directories = "6.0.0"
+futures = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+keyring = "4.2.0"
+md-5 = "0.11.0"
+parking_lot = "0.13.0"
+rand = "0.10.5"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "cookies", "gzip", "brotli", "stream", "http2", "query", "charset"] }
+ruvai-droid = { version = "0.1.0", path = "../ruvai-droid" }
+scrypt = "0.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "io-util", "net"] }
+tracing = "0.1.45"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+zip = "9.10.0"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"

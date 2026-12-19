@@ -1,0 +1,345 @@
+//! User settings and app state. Field names match Kuro's settings.json
+//! (camelCase) so Kuro backups and settings import without conversion.
+
+use crate::store::JsonFile;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub type FlagValue = serde_json::Value;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub multi_instance: bool,
+    /// 0 = Roblox default.
+    pub fps_cap: u32,
+    pub channel: String,
+    pub fast_flags: BTreeMap<String, FlagValue>,
+    pub close_to_tray: bool,
+    pub discord_rpc: bool,
+    pub auto_update: bool,
+    pub close_on_leave: bool,
+    pub auto_reconnect: bool,
+    pub rejoin_on_crash: bool,
+    pub account_watch: bool,
+    pub rename_windows: bool,
+    pub discord_client_id: String,
+    pub anti_afk: AntiAfk,
+    pub mods: ModPresets,
+    pub macros: Vec<Macro>,
+    pub theme: String,
+    pub custom_accent: String,
+    pub glass: bool,
+    pub sidebar: SidebarPrefs,
+    pub notifications: NotificationPrefs,
+    pub profiles: Vec<LaunchProfile>,
+    pub browser_launch: bool,
+    pub app_auto_update: bool,
+    pub overlay_hotkey: String,
+    pub mod_generator: ModGeneratorPrefs,
+    pub watchlist: Vec<WatchedPlayer>,
+    pub smart_rejoin: bool,
+    pub session_timer: SessionTimer,
+    pub price_alerts: bool,
+    pub game_update_alerts: bool,
+
+    // ── Ruvai-only ──────────────────────────────────────────────────────
+    /// Which engine runs the game: "auto", "windows-player", "mac-player",
+    /// "sober", or "droid" (Ruvai's own runtime, experimental).
+    pub engine: String,
+    /// Keep Roblox files, auth and DNS warm so launches start fast.
+    pub warm_start: bool,
+    /// Sober: give each account its own isolated Sober profile.
+    pub sober_isolate_profiles: bool,
+    /// Sober: run each instance on a private D-Bus session so a second
+    /// Sober window doesn't hand its link to the first one.
+    pub sober_private_bus: bool,
+    /// Sober: use OpenGL instead of Vulkan.
+    pub sober_use_opengl: bool,
+    /// UI scale (1.0 = 100%).
+    pub ui_scale: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            multi_instance: true,
+            fps_cap: 0,
+            channel: "LIVE".into(),
+            fast_flags: BTreeMap::new(),
+            close_to_tray: false,
+            discord_rpc: true,
+            auto_update: true,
+            close_on_leave: false,
+            auto_reconnect: false,
+            rejoin_on_crash: true,
+            account_watch: true,
+            rename_windows: true,
+            discord_client_id: String::new(),
+            anti_afk: AntiAfk::default(),
+            mods: ModPresets::default(),
+            macros: vec![],
+            theme: "oled".into(),
+            custom_accent: "#7ee0ff".into(),
+            glass: true,
+            sidebar: SidebarPrefs::default(),
+            notifications: NotificationPrefs::default(),
+            profiles: vec![],
+            browser_launch: false,
+            app_auto_update: true,
+            overlay_hotkey: "Ctrl+Shift+K".into(),
+            mod_generator: ModGeneratorPrefs::default(),
+            watchlist: vec![],
+            smart_rejoin: true,
+            session_timer: SessionTimer::default(),
+            price_alerts: true,
+            game_update_alerts: true,
+            engine: "auto".into(),
+            warm_start: true,
+            sober_isolate_profiles: true,
+            sober_private_bus: true,
+            sober_use_opengl: false,
+            ui_scale: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AntiAfk {
+    pub enabled: bool,
+    pub minutes: u32,
+    pub key: String,
+}
+impl Default for AntiAfk {
+    fn default() -> Self {
+        Self { enabled: false, minutes: 15, key: "Space".into() }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModPresets {
+    pub cursor: Option<String>,
+    pub old_sounds: bool,
+    pub old_avatar_background: bool,
+    pub mute_landing_sound: bool,
+    pub custom_font: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MacroStep {
+    Key {
+        key: String,
+        #[serde(rename = "holdMs")]
+        hold_ms: u64,
+    },
+    Click {
+        button: String,
+    },
+    Wait {
+        ms: u64,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Macro {
+    pub id: String,
+    pub name: String,
+    pub hotkey: String,
+    pub enabled: bool,
+    /// 0 = loop until pressed again.
+    pub repeat: u32,
+    pub steps: Vec<MacroStep>,
+}
+impl Default for Macro {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "New macro".into(),
+            hotkey: "F6".into(),
+            enabled: true,
+            repeat: 1,
+            steps: vec![],
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SidebarPrefs {
+    pub hidden: Vec<String>,
+    pub order: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationPrefs {
+    pub enabled: bool,
+    pub friend_online: bool,
+    pub friend_in_game: bool,
+    pub friend_requests: bool,
+    pub trades: bool,
+    pub chat: bool,
+    pub sound: bool,
+}
+impl Default for NotificationPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            friend_online: true,
+            friend_in_game: true,
+            friend_requests: true,
+            trades: true,
+            chat: true,
+            sound: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LaunchProfile {
+    pub id: String,
+    pub name: String,
+    pub user_ids: Vec<u64>,
+    /// Place id / game link / private server link.
+    pub target: String,
+    pub job_id: Option<String>,
+    /// best-fit | fullest | emptiest | random | any
+    pub strategy: String,
+    pub arrange_windows: bool,
+}
+impl Default for LaunchProfile {
+    fn default() -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: "New profile".into(),
+            user_ids: vec![],
+            target: String::new(),
+            job_id: None,
+            strategy: "best-fit".into(),
+            arrange_windows: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModGeneratorPrefs {
+    pub enabled: bool,
+    /// solid | gradient
+    pub mode: String,
+    pub color1: String,
+    pub color2: String,
+    pub include_menus: bool,
+}
+impl Default for ModGeneratorPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: "solid".into(),
+            color1: "#ffffff".into(),
+            color2: "#7a7a7a".into(),
+            include_menus: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WatchedPlayer {
+    pub user_id: u64,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionTimer {
+    pub enabled: bool,
+    pub minutes: u32,
+}
+impl Default for SessionTimer {
+    fn default() -> Self {
+        Self { enabled: false, minutes: 60 }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppState {
+    pub installed_version: Option<String>,
+    pub installed_channel: Option<String>,
+    pub active_user_id: Option<u64>,
+    pub browser_tracker_id: Option<String>,
+    pub onboarded: bool,
+    pub previous_handlers: BTreeMap<String, String>,
+    /// Pinned games (universe ids) shown first on Home.
+    pub pinned: Vec<u64>,
+    /// Games and items the user follows for update / price alerts.
+    pub tracked_games: Vec<u64>,
+    pub tracked_items: Vec<TrackedItem>,
+    /// Private notes about friends, by user id.
+    pub friend_notes: BTreeMap<String, String>,
+    /// Named game collections.
+    pub collections: Vec<Collection>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrackedItem {
+    pub item_type: String,
+    pub id: u64,
+    pub name: String,
+    pub last_price: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Collection {
+    pub id: String,
+    pub name: String,
+    pub universe_ids: Vec<u64>,
+}
+
+pub static SETTINGS: JsonFile<Settings> = JsonFile::new(crate::paths::settings);
+pub static STATE: JsonFile<AppState> = JsonFile::new(crate::paths::state);
+
+pub fn settings() -> Settings {
+    SETTINGS.get()
+}
+pub fn state() -> AppState {
+    STATE.get()
+}
+
+/// The effective FastFlags for a launch: the user's flags plus the FPS cap.
+pub fn effective_flags(s: &Settings) -> BTreeMap<String, FlagValue> {
+    let mut flags = s.fast_flags.clone();
+    if s.fps_cap > 0 {
+        flags.insert("DFIntTaskSchedulerTargetFps".into(), s.fps_cap.into());
+    }
+    flags
+}
+
+/// Accept a flag value typed into a text box: true/false, numbers, else string.
+pub fn parse_flag_value(text: &str) -> FlagValue {
+    let t = text.trim();
+    match t.to_ascii_lowercase().as_str() {
+        "true" => return true.into(),
+        "false" => return false.into(),
+        _ => {}
+    }
+    if let Ok(i) = t.parse::<i64>() {
+        return i.into();
+    }
+    t.to_string().into()
+}
+
+pub fn flag_value_text(v: &FlagValue) -> String {
+    match v {
+        FlagValue::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
