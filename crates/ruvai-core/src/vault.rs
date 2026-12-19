@@ -7,7 +7,7 @@
 //! UI says so.
 
 use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::{Aes256Gcm, Nonce};
 use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -104,9 +104,9 @@ pub fn key_source() -> KeySource {
 }
 
 pub fn seal(plain: &[u8]) -> Result<Vec<u8>> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key().0));
+    let cipher = Aes256Gcm::new_from_slice(&key().0).map_err(|_| anyhow!("bad key"))?;
     let nonce = random_nonce();
-    let ct = cipher.encrypt(Nonce::from_slice(&nonce), plain).map_err(|_| anyhow!("encryption failed"))?;
+    let ct = cipher.encrypt(&nonce_of(&nonce)?, plain).map_err(|_| anyhow!("encryption failed"))?;
     let mut out = Vec::with_capacity(4 + 12 + ct.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&nonce);
@@ -118,8 +118,8 @@ pub fn open(data: &[u8]) -> Result<Vec<u8>> {
     if data.len() < 16 + 16 || &data[..4] != MAGIC {
         bail!("not a Ruvai vault file");
     }
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key().0));
-    let nonce = Nonce::from_slice(&data[4..16]);
+    let cipher = Aes256Gcm::new_from_slice(&key().0).map_err(|_| anyhow!("bad key"))?;
+    let nonce = &nonce_of(&data[4..16])?;
     cipher
         .decrypt(nonce, &data[16..])
         .map_err(|_| anyhow!("the account file can't be decrypted with this computer's key"))
@@ -156,9 +156,9 @@ pub fn password_seal(plain: &[u8], password: &str) -> Result<PasswordBox> {
     let mut salt = [0u8; 16];
     rand::fill(&mut salt);
     let key = derive(password, &salt)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("bad key"))?;
     let nonce = random_nonce();
-    let mut ct = cipher.encrypt(Nonce::from_slice(&nonce), plain).map_err(|_| anyhow!("encryption failed"))?;
+    let mut ct = cipher.encrypt(&nonce_of(&nonce)?, plain).map_err(|_| anyhow!("encryption failed"))?;
     let tag = ct.split_off(ct.len() - 16);
     Ok(PasswordBox { salt: B64.encode(salt), iv: B64.encode(nonce), tag: B64.encode(tag), data: B64.encode(ct) })
 }
@@ -172,9 +172,9 @@ pub fn password_open(b: &PasswordBox, password: &str) -> Result<Vec<u8>> {
         bail!("this backup uses an unsupported IV size");
     }
     let key = derive(password, &salt)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow!("bad key"))?;
     cipher
-        .decrypt(Nonce::from_slice(&iv), ct.as_slice())
+        .decrypt(&nonce_of(&iv)?, ct.as_slice())
         .map_err(|_| anyhow!("Wrong password for the accounts in this backup."))
 }
 
@@ -187,4 +187,8 @@ mod tests {
         assert_eq!(password_open(&b, "secret1").unwrap(), b"hello");
         assert!(password_open(&b, "nope").is_err());
     }
+}
+
+fn nonce_of(b: &[u8]) -> Result<Nonce<aes_gcm::aes::cipher::consts::U12>> {
+    Nonce::try_from(b).map_err(|_| anyhow!("bad nonce"))
 }

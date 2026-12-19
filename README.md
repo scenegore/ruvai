@@ -1,0 +1,50 @@
+# Ruvai
+
+A Roblox launcher written in Rust, based on [Kuro](https://github.com/scenegore/kuro). It runs on Windows, Linux and macOS.
+
+- **Several accounts at once**: add accounts with Quick Login or a cookie, give them names and tags, launch any mix of them into the same server, and save launch profiles.
+- **FastFlags and mods**: a flag editor with presets and JSON import (including from Bloxstrap, Fishstrap and Voidstrap), plus cursor, sound, font and icon-recolour mods.
+- **Fast joins**: Ruvai keeps Roblox's files in memory, keeps connections open and fetches a sign-in ticket when you hover Play, so joining skips most of the waiting. No hidden Roblox process runs in the background.
+- **Everything Kuro has**: server browser with regions, best-fit server finder, server hop, rejoin after crash or disconnect, private servers, party, friends, chat, inbox, profiles, communities, trades, portfolio, marketplace with price alerts, outfits, playtime stats and yearly recap, Discord status, desktop notifications.
+- **Kuro backups**: restore `.kuro` backups (accounts, settings, mods, playtime) and import settings from a Kuro install.
+
+## How Roblox runs on each system
+
+| System  | Engine | Several accounts at once |
+|---------|--------|--------------------------|
+| Windows | The official Roblox player, downloaded from Roblox's servers | Ruvai holds Roblox's single-instance lock |
+| macOS   | The official Roblox app | `open -n` per account |
+| Linux   | [Sober](https://sober.vinegarhq.org) (Flatpak) | Each account gets its own Sober data folder (game files are hard-linked, so this uses little disk space) and its own session bus |
+
+`crates/ruvai-droid` is the start of Ruvai's own Android runtime, so Linux won't always need Sober. **It can't run games yet.** Today it only inspects the Roblox APK and its native libraries. You can see this on the "Ruvai Droid" page.
+
+## Build
+
+```sh
+cargo build --release -p ruvai
+./target/release/ruvai
+```
+
+Flatpak (Linux):
+
+```sh
+flatpak-builder --user --install --force-clean build-dir packaging/flatpak/org.ruvai.Ruvai.yml
+flatpak run org.ruvai.Ruvai
+```
+
+Options:
+
+- `ruvai roblox-player:…`: handle a link from roblox.com
+- `ruvai --hidden`: start minimised
+- `ruvai --page <name>`: open on a page (`accounts`, `flags`, `game:<universeId>`, …)
+- `RUVAI_HOME=<dir>`: keep data somewhere else
+
+## Layout
+
+- `crates/ruvai-core`: accounts (AES-256-GCM, key in the system key store), Roblox web APIs, engines (Windows/macOS player, Sober), launching, activity tracking from logs, warm start, playtime, backups
+- `crates/ruvai`: the egui desktop app
+- `crates/ruvai-droid`: research runtime (APK/ELF inspection)
+
+## License
+
+GPL-3.0-or-later, like Kuro.

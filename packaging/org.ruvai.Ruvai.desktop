@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ruvai
+Comment=Roblox launcher with multi-account, FastFlags and mods
+Exec=ruvai %u
+Icon=org.ruvai.Ruvai
+Categories=Game;
+MimeType=x-scheme-handler/roblox-player;x-scheme-handler/roblox;
+Terminal=false
+StartupWMClass=org.ruvai.Ruvai

@@ -5,7 +5,6 @@ use super::{Thumb, active, active_cookie, arr, opt_s, opt_u, s, thumbnails, u, i
 use crate::accounts::{ACCOUNTS, now_ms};
 use crate::http::{self, enc};
 use anyhow::{Result, anyhow, bail};
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
