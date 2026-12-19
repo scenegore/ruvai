@@ -192,3 +192,11 @@ pub fn years() -> Vec<i32> {
     y.reverse();
     y
 }
+
+/// Fetch names and icons for places that don't have them yet.
+pub async fn ensure_meta(place_ids: Vec<u64>) -> anyhow::Result<()> {
+    for id in place_ids.into_iter().filter(|id| *id > 0 && game_meta(*id).is_none()).take(60) {
+        let _ = crate::api::games::place_meta(id).await;
+    }
+    Ok(())
+}

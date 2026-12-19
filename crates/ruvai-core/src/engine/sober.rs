@@ -171,6 +171,22 @@ fn link_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Every Roblox APK in the main install must be in the profile, same size.
+fn check_packages(main: &Path, profile: &Path) -> Result<()> {
+    for f in mods::walk(main) {
+        if f.extension().and_then(|e| e.to_str()) != Some("apk") {
+            continue;
+        }
+        let Ok(rel) = f.strip_prefix(main) else { continue };
+        let want = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+        let have = std::fs::metadata(profile.join(rel)).map(|m| m.len()).ok();
+        if have != Some(want) {
+            bail!("This account's Sober profile is missing Roblox's game files ({}). Open Sober once on its own so it finishes installing, then try again.", rel.display());
+        }
+    }
+    Ok(())
+}
+
 /// Create / refresh an isolated profile from the main Sober install.
 fn prepare_profile(home: &Path) -> Result<()> {
     if home == paths::host_home() {
@@ -184,6 +200,9 @@ fn prepare_profile(home: &Path) -> Result<()> {
     for sub in ["packages", "assets", "exe"] {
         link_tree(&main.join(sub), &data.join(sub)).with_context(|| format!("linking Sober {sub}"))?;
     }
+    // Never start Sober on a half-made profile: missing game files make it
+    // crash while its window opens, which has taken GNOME Shell down with it.
+    check_packages(&main.join("packages"), &data.join("packages"))?;
     // Graphics/quality settings: copied once so new profiles feel the same.
     let main_app = main.join("appData");
     if let Ok(rd) = std::fs::read_dir(&main_app) {
@@ -198,6 +217,7 @@ fn prepare_profile(home: &Path) -> Result<()> {
             }
         }
     }
+    seed_state(&main.join("state"), &data.join("state"))?;
     // Sober's own settings (renderer, etc.), minus flags which Ruvai writes.
     let cfg = config_file(home);
     if !cfg.exists() {
@@ -208,16 +228,57 @@ fn prepare_profile(home: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Sober decides from `data/sober/state` whether this is a first run: with no
+/// state it shows its own setup screens and downloads Roblox again. Give each
+/// profile the main install's state (minus the signed-in user) so it starts
+/// straight into the game.
+fn seed_state(main: &Path, profile: &Path) -> Result<()> {
+    let main_state: serde_json::Map<String, serde_json::Value> =
+        std::fs::read_to_string(main).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| {
+            serde_json::json!({
+                "v1": { "fullscreen": false },
+                "v4": { "migrate__ensure_discord_rpc_disabled_by_default": true, "tag__onboarding_home_impression": 8 }
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
+        });
+    let mut state: serde_json::Map<String, serde_json::Value> =
+        std::fs::read_to_string(profile).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let before = state.clone();
+    for (k, v) in main_state {
+        if k == "v6" {
+            continue; // last signed-in user: per profile
+        }
+        // Keep the install-related sections in step with the main install
+        // (app_version must match the shared packages or Sober reinstalls).
+        if k == "v1" || !state.contains_key(&k) {
+            state.insert(k, v);
+        }
+    }
+    if state != before || !profile.exists() {
+        crate::store::write_atomic(profile, &serde_json::to_vec(&state)?)?;
+    }
+    Ok(())
+}
+
+/// Sober's config.json starts with `//` comment lines; read it as JSON.
+fn read_config(path: &Path) -> serde_json::Map<String, serde_json::Value> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let json: String = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    serde_json::from_str(&json).unwrap_or_default()
+}
+
 /// Merge Ruvai's FastFlags and renderer choice into Sober's config.json,
 /// keeping every other Sober setting as it is.
 fn write_config(home: &Path) -> Result<()> {
     let s = settings::settings();
     let path = config_file(home);
     std::fs::create_dir_all(path.parent().unwrap())?;
-    let mut cfg: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    let mut cfg = read_config(&path);
+    if cfg.is_empty() {
+        cfg = read_config(&config_file(&paths::host_home()));
+    }
     let flags: serde_json::Map<String, serde_json::Value> = settings::effective_flags(&s).into_iter().collect();
     cfg.insert("fflags".into(), flags.into());
     cfg.insert("use_opengl".into(), s.sober_use_opengl.into());

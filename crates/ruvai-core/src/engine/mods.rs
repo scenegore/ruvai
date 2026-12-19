@@ -237,3 +237,64 @@ pub fn apply_to_overlay(overlay: &Path, set: &ModSet) -> std::io::Result<()> {
     }
     std::fs::write(list_path, serde_json::to_vec(&set.keys().collect::<Vec<_>>())?)
 }
+
+/// Where a pack's files start: the folder holding content/ or PlatformContent/
+/// (packs are often zipped with an extra top folder).
+fn pack_root(rel: &str) -> Option<usize> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    parts.iter().position(|p| matches!(p.to_ascii_lowercase().as_str(), "content" | "platformcontent" | "extracontent" | "shaders"))
+}
+
+/// Copy a mod pack folder into the Mods folder. Returns how many files were added.
+pub fn import_pack_folder(dir: &Path) -> std::io::Result<usize> {
+    let dest = crate::paths::mods();
+    let mut n = 0;
+    for f in walk(dir) {
+        let Ok(rel) = f.strip_prefix(dir) else { continue };
+        let rel = rel_str(rel);
+        let Some(i) = pack_root(&rel) else { continue };
+        let rel: Vec<&str> = rel.split('/').skip(i).collect();
+        let out = dest.join(rel.join("/"));
+        if let Some(p) = out.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        std::fs::copy(&f, &out)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Extract a mod pack .zip into the Mods folder. Returns how many files were added.
+pub fn import_pack_zip(zip_path: &Path) -> std::io::Result<usize> {
+    let dest = crate::paths::mods();
+    let f = std::fs::File::open(zip_path)?;
+    let mut z = zip::ZipArchive::new(f).map_err(std::io::Error::other)?;
+    let mut n = 0;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(std::io::Error::other)?;
+        if e.is_dir() {
+            continue;
+        }
+        let Some(name) = e.enclosed_name() else { continue };
+        let rel = rel_str(&name);
+        let Some(i) = pack_root(&rel) else { continue };
+        let rel: Vec<&str> = rel.split('/').skip(i).collect();
+        let out = dest.join(rel.join("/"));
+        if let Some(p) = out.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        let mut w = std::fs::File::create(&out)?;
+        std::io::copy(&mut e, &mut w)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Empty the Mods folder.
+pub fn clear_mods() -> std::io::Result<()> {
+    let d = crate::paths::mods();
+    if d.exists() {
+        std::fs::remove_dir_all(&d)?;
+    }
+    std::fs::create_dir_all(d)
+}

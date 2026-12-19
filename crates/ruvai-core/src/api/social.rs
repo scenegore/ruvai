@@ -105,7 +105,9 @@ pub async fn friends() -> Result<Vec<Friend>> {
     let (uid, cookie) = active()?;
     let v: Value = http::get(format!("https://friends.roblox.com/v1/users/{uid}/friends"), Some(&cookie)).await?;
     let ids: Vec<u64> = arr(&v["data"]).iter().map(|f| u(&f["id"])).filter(|id| *id > 0).collect();
-    Ok(people(ids, true).await)
+    let list = people(ids, true).await;
+    crate::insights::record_friends(&list);
+    Ok(list)
 }
 
 async fn friend_ids(user_id: u64, cookie: Option<&str>) -> Result<Vec<u64>> {

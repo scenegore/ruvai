@@ -1,9 +1,10 @@
-# Local build:  flatpak-builder --user --install --force-clean build-dir packaging/flatpak/org.ruvai.Ruvai.yml
+# Local build:  flatpak run org.flatpak.Builder --user --install --force-clean build-dir packaging/flatpak/org.ruvai.Ruvai.yml
+#   (or flatpak-builder with the same arguments if it's installed natively)
 # (Uses network during the build for crates; a Flathub submission would vendor
 #  them with flatpak-cargo-generator instead.)
 app-id: org.ruvai.Ruvai
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -43,3 +44,7 @@ modules:
     sources:
       - type: dir
         path: ../..
+        skip:
+          - target
+          - build-dir
+          - .flatpak-builder

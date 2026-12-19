@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">
   <rect width="64" height="64" rx="14" fill="#000"/>
-  <text x="32" y="33" text-anchor="middle" dominant-baseline="central" font-size="40" font-weight="350" fill="#fff"
-        font-family="'Yu Gothic UI Semilight','Yu Gothic UI','Yu Gothic','Hiragino Sans','Noto Sans JP',sans-serif">黒</text>
+  <!-- Ruvai mark: a diamond outline with a smaller solid diamond inside. -->
+  <path d="M32 13.2 L50.8 32 L32 50.8 L13.2 32 Z" fill="none" stroke="#fff" stroke-width="3.4" stroke-linejoin="miter"/>
+  <path d="M32 24.8 L39.2 32 L32 39.2 L24.8 32 Z" fill="#fff"/>
 </svg>

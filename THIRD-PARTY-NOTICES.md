@@ -1,8 +1,9 @@
 # Third-party notices
 
-Kuro is licensed under the GNU General Public License v3.0 or later (see `LICENSE`).
+Ruvai is licensed under the GNU General Public License v3.0 or later (see `LICENSE`).
 
-Kuro contains original code and logic adapted from the open-source projects
+Ruvai is a Rust rewrite of Kuro, also GPL-3.0, and carries over Kuro's own
+code and the logic Kuro adapted. Ruvai contains original code and logic adapted from the open-source projects
 below. Their licenses and copyright notices are reproduced here as those
 licenses require.
 
@@ -46,10 +47,17 @@ SOFTWARE.
 Voidstrap's repository also ships `LICENSE.BLOXSTRAP` and `LICENSE.FISHSTRAP`
 (both MIT); see the Voidstrap source for their full text.
 
-## npm packages
+## Fonts and icons
 
-Electron, React, React Router, Tailwind CSS, lucide-react, koffi and adm-zip
-are used under their respective MIT / ISC licenses, included in
-`node_modules` of the source tree.
+- **Inter** (`resources/fonts/Inter-*.ttf`) by Rasmus Andersson, under the
+  SIL Open Font License 1.1; see `resources/fonts/INTER-LICENSE`.
+- **Lucide** icons (`resources/fonts/lucide.ttf`), under the ISC License;
+  see `resources/fonts/LUCIDE-LICENSE`.
 
-Kuro is not affiliated with or endorsed by Roblox Corporation.
+## Rust crates
+
+egui/eframe, tokio, reqwest, serde, rfd, image, zip and the other crates in
+`Cargo.lock` are used under their MIT / Apache-2.0 (or compatible) licenses.
+Run `cargo about` or see each crate's source for the full texts.
+
+Ruvai is not affiliated with or endorsed by Roblox Corporation.

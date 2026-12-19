@@ -464,6 +464,13 @@ pub async fn private_servers() -> Result<Vec<PrivateServer>> {
     Ok(out)
 }
 
+/// The invite link of a private server you own, if it has one.
+pub async fn private_server_link(server_id: u64) -> Result<Option<String>> {
+    let (_, cookie) = active()?;
+    let info: Value = http::get(format!("https://games.roblox.com/v1/vip-servers/{server_id}"), Some(&cookie)).await?;
+    Ok(opt_s(&info["link"]).filter(|l| !l.is_empty()))
+}
+
 /// How to join a private server. Returns (root place id, link code, access code).
 pub async fn private_server_join(server_id: u64, place_id: u64) -> Result<(u64, Option<String>, Option<String>)> {
     let (_, cookie) = active()?;
@@ -610,4 +617,13 @@ pub async fn user_games(user_id: u64) -> Vec<GameCard> {
         c
     });
     with_icons(cards.collect()).await
+}
+
+/// "Popular with your friends": games several friends played lately or are in now.
+pub async fn friends_popular() -> Result<Vec<(GameCard, crate::insights::PopularRank)>> {
+    let live = crate::api::social::friends().await.unwrap_or_default();
+    let ranked = crate::insights::friends_popular(&live);
+    let ids: Vec<u64> = ranked.iter().map(|r| r.universe_id).collect();
+    let cards = game_cards(&ids).await?;
+    Ok(ranked.into_iter().filter_map(|r| cards.iter().find(|c| c.universe_id == r.universe_id).cloned().map(|c| (c, r))).collect())
 }

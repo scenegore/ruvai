@@ -1,2 +1,7 @@
 /target
 *.tmp
+/build-dir
+/.flatpak-builder
+/repo
+*.flatpak
+/.flatpak-build.log

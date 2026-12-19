@@ -1,40 +1,139 @@
+//! Alt tools, like Kuro's: launch profiles, multi-launch, follow a player,
+//! make friends between your accounts, and an activity log.
+
 use crate::app::App;
+use crate::icon_codes as ic;
+use crate::picker::Picker;
 use crate::rt::{self, Task};
-use crate::widgets::{self, card, muted, section, small};
-use egui::{RichText, Ui};
+use crate::widgets::{self, Variant, btn, btn_ex, card, medium, semibold};
+use egui::{RichText, Sense, Stroke, Ui, Vec2};
 use ruvai_core::api::games;
 use ruvai_core::events::notify;
 use ruvai_core::instances::{self, LaunchRequest};
 use ruvai_core::launch::Target;
 use ruvai_core::settings::{self, LaunchProfile, SETTINGS};
 
-#[derive(Default)]
-pub struct State {
-    target: String,
-    picked: Vec<u64>,
-    strategy: usize,
-    stagger: u32,
-    running: Option<Task<usize>>,
-    befriend: Option<Task<usize>>,
-    editing: Option<LaunchProfile>,
-}
-
-const STRATEGIES: &[(&str, &str)] = &[
-    ("best-fit", "Best fit: fullest server with room for everyone"),
-    ("fullest", "Fullest server"),
-    ("emptiest", "Emptiest server"),
-    ("random", "Random server"),
-    ("any", "Any server (each account on its own)"),
+const STRATEGIES: [(&str, &str, &str); 3] = [
+    ("best-fit", "Busiest", "The fullest server that still has room for all of your accounts."),
+    ("emptiest", "Quietest", "The emptiest server, so you mostly play with each other."),
+    ("random", "Random", "Any server with room for everyone."),
 ];
 
+const PROFILE_STRATEGIES: [(&str, &str); 5] = [
+    ("best-fit", "Same server (best fit)"),
+    ("emptiest", "Same server (emptiest)"),
+    ("fullest", "Same server (fullest)"),
+    ("random", "Same server (random)"),
+    ("any", "Any server"),
+];
+
+static LOG: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Add a line to the Alt tools activity log.
+pub fn log(msg: &str) {
+    let mut l = LOG.lock();
+    l.push(format!("{}  {msg}", chrono::Local::now().format("%H:%M:%S")));
+    let n = l.len();
+    if n > 200 {
+        l.drain(..n - 200);
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    init: bool,
+    picked: Vec<u64>,
+    picker: Picker,
+    strategy: usize,
+    running: Option<Task<usize>>,
+    steps_from: usize,
+    error: Option<String>,
+    follow: String,
+    follow_task: Option<Task<()>>,
+    mf_ids: Vec<u64>,
+    star: bool,
+    center: usize,
+    befriend: Option<Task<usize>>,
+    editing: Option<LaunchProfile>,
+    profile_running: Option<(String, f64)>,
+    preset: Option<Task<games::GameCard>>,
+}
+
+fn account_picker(ui: &mut Ui, app: &App, selected: &mut Vec<u64>) {
+    let p = widgets::pal(ui);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        for a in &app.accounts {
+            let on = selected.contains(&a.user_id);
+            if widgets::pill(ui, a.label(), None, on).clicked() {
+                if on {
+                    selected.retain(|x| *x != a.user_id);
+                } else {
+                    selected.push(a.user_id);
+                }
+            }
+        }
+        if ui.add(egui::Label::new(RichText::new("All").size(12.0).color(p.mute)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            *selected = app.accounts.iter().map(|a| a.user_id).collect();
+        }
+    });
+}
+
+fn step(ui: &mut Ui, n: u32, label: &str, hint: Option<&str>) {
+    let p = widgets::pal(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+        ui.painter().circle_stroke(r.center(), 9.5, Stroke::new(1.0, p.line_strong));
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n.to_string(), widgets::font(10.0), p.dim);
+        ui.label(medium(label, 12.0));
+        if let Some(h) = hint {
+            ui.label(RichText::new(format!("· {h}")).size(12.0).color(p.mute));
+        }
+    });
+    ui.add_space(4.0);
+}
+
+fn titled(ui: &mut Ui, icon: Option<&str>, title: &str, size: f32) {
+    let p = widgets::pal(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if let Some(i) = icon {
+            widgets::icon(ui, i, size + 1.0, p.fg);
+        }
+        ui.label(semibold(title, size));
+    });
+}
+
 pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
+    let p = widgets::pal(ui);
     let ctx = ui.ctx().clone();
+    if !st.init && !app.accounts.is_empty() {
+        st.init = true;
+        st.picked = app.accounts.iter().filter(|a| a.valid).map(|a| a.user_id).collect();
+    }
+    if let Some(place) = PRESET.lock().take() {
+        st.preset = Some(Task::spawn(&ctx, async move {
+            let u = games::universe_for_place(place).await?;
+            let mut c = games::game_cards(&[u]).await?.into_iter().next().ok_or_else(|| anyhow::anyhow!("Couldn't find that place."))?;
+            c.place_id = place;
+            Ok(c)
+        }));
+    }
+    if let Some(t) = &mut st.preset {
+        if let Some(r) = t.take() {
+            st.preset = None;
+            if let Ok(c) = r {
+                st.picker.value = Some(c);
+            }
+        }
+    }
     if let Some(t) = &mut st.running {
         if let Some(r) = t.take() {
             st.running = None;
             match r {
-                Ok(n) => app.toast("success", "Multi-launch", format!("Started {n} accounts")),
-                Err(e) => app.toast("error", "Multi-launch failed", e),
+                Ok(n) => log(&format!("Multi-launch finished: started {n} accounts.")),
+                Err(e) => st.error = Some(e),
             }
         }
     }
@@ -42,171 +141,352 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
         if let Some(r) = t.take() {
             st.befriend = None;
             match r {
-                Ok(n) => app.toast("success", "Friend requests sent", format!("{n} pairs befriended")),
-                Err(e) => app.toast("error", "Befriend failed", e),
+                Ok(n) => log(&format!("Make Friends finished: {n} pairs done.")),
+                Err(e) => st.error = Some(e),
             }
         }
     }
-    if st.stagger == 0 {
-        st.stagger = 5;
+    if let Some(t) = &mut st.follow_task {
+        if let Some(r) = t.take() {
+            st.follow_task = None;
+            if let Err(e) = r {
+                st.error = Some(e);
+            }
+        }
     }
-    widgets::heading(ui, "Multi-launch & tools");
-
-    // ── Multi-launch ────────────────────────────────────────────────────
+    widgets::page_header(ui, "Alt tools", Some("Run several accounts together."), |_| {});
+    if let Some(e) = &st.error {
+        widgets::notice(ui, e.clone(), true);
+        ui.add_space(12.0);
+    }
     card(ui, |ui| {
-        ui.label(RichText::new("Multi-launch").strong());
-        small(ui, "Start several accounts into the same game and server.");
-        ui.add(egui::TextEdit::singleline(&mut st.target).hint_text("Place ID, game or private server link").desired_width(420.0));
-        ui.horizontal_wrapped(|ui| {
-            for a in app.accounts.clone() {
-                let mut on = st.picked.contains(&a.user_id);
-                if ui.checkbox(&mut on, a.label()).changed() {
-                    if on {
-                        st.picked.push(a.user_id)
-                    } else {
-                        st.picked.retain(|u| *u != a.user_id)
-                    }
-                }
-            }
-            if ui.small_button("All").clicked() {
-                st.picked = app.accounts.iter().map(|a| a.user_id).collect();
-            }
-        });
-        egui::ComboBox::from_label("Server").selected_text(STRATEGIES[st.strategy].1).show_ui(ui, |ui| {
-            for (i, (_, label)) in STRATEGIES.iter().enumerate() {
-                ui.selectable_value(&mut st.strategy, i, *label);
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Seconds between launches");
-            ui.add(egui::DragValue::new(&mut st.stagger).range(4..=60));
-            small(ui, "(Roblox rejects sign-ins that are too close together)");
-        });
-        ui.horizontal(|ui| {
-            let ok = st.running.is_none() && !st.picked.is_empty() && !st.target.trim().is_empty();
-            if ui.add_enabled(ok, egui::Button::new(RichText::new("▶ Launch all").strong())).clicked() {
-                let profile = LaunchProfile {
-                    user_ids: st.picked.clone(),
-                    target: st.target.trim().to_string(),
-                    strategy: STRATEGIES[st.strategy].0.into(),
-                    ..Default::default()
-                };
-                st.running = Some(Task::spawn(&ctx, run_profile(profile, st.stagger)));
-            }
-            if st.running.is_some() {
-                ui.spinner();
-                muted(ui, "Launching… (watch the top bar)");
-            }
-            if ui.add_enabled(!st.picked.is_empty() && !st.target.is_empty(), egui::Button::new("Save as profile")).clicked() {
-                st.editing = Some(LaunchProfile {
-                    name: format!("Profile {}", settings::settings().profiles.len() + 1),
-                    user_ids: st.picked.clone(),
-                    target: st.target.trim().to_string(),
-                    strategy: STRATEGIES[st.strategy].0.into(),
-                    ..Default::default()
-                });
-            }
-        });
+        ui.set_width(ui.available_width());
+        profiles(app, st, ui);
     });
-
-    // ── Profiles ────────────────────────────────────────────────────────
-    section(ui, "Launch profiles");
-    if let Some(p) = &mut st.editing {
-        let mut done = None;
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Name");
-                ui.text_edit_singleline(&mut p.name);
-                ui.checkbox(&mut p.arrange_windows, "Arrange windows (Windows)");
-                if widgets::primary(ui, "Save").clicked() {
-                    done = Some(true);
-                }
-                if ui.button("Cancel").clicked() {
-                    done = Some(false);
-                }
-            });
+    ui.add_space(16.0);
+    // Multi-launch.
+    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.line)).corner_radius(12).inner_margin(20).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 16.0;
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            titled(ui, Some(ic::PLAY), "Multi-launch", 14.0);
+            ui.label(RichText::new("Put several of your accounts into the same server, with room for all of them.").size(12.0).color(p.mute));
         });
-        if let Some(save) = done {
-            if save {
-                let p = p.clone();
-                SETTINGS.update(|s| {
-                    s.profiles.retain(|x| x.id != p.id);
-                    s.profiles.push(p);
-                });
-            }
-            st.editing = None;
-        }
-    }
-    let profiles = settings::settings().profiles;
-    if profiles.is_empty() {
-        muted(ui, "Save a multi-launch setup above to start it again with one click.");
-    }
-    for p in profiles {
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(&p.name).strong());
-                    let names: Vec<String> =
-                        p.user_ids.iter().filter_map(|u| app.accounts.iter().find(|a| a.user_id == *u).map(|a| a.label().to_string())).collect();
-                    small(ui, format!("{} · {} · {}", p.target, names.join(", "), p.strategy));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Delete").clicked() {
-                        SETTINGS.update(|s| s.profiles.retain(|x| x.id != p.id));
-                    }
-                    if ui.button("Edit").clicked() {
-                        st.editing = Some(p.clone());
-                    }
-                    if ui.add_enabled(st.running.is_none(), egui::Button::new("▶ Run")).clicked() {
-                        st.running = Some(Task::spawn(&ctx, run_profile(p.clone(), st.stagger.max(4))));
-                    }
-                });
-            });
-        });
-    }
-
-    // ── Alts ────────────────────────────────────────────────────────────
-    section(ui, "Alts");
-    card(ui, |ui| {
-        ui.horizontal(|ui| {
+        let w = ui.available_width();
+        let wide = w > 700.0;
+        let left = if wide { (w - 16.0) / 2.4 } else { w };
+        let left_col = |ui: &mut Ui, st: &mut State| {
             ui.vertical(|ui| {
-                ui.label(RichText::new("Befriend selected accounts").strong());
-                small(ui, "Sends and accepts friend requests between every pair of the accounts ticked above.");
+                ui.set_width(left);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let hint = if st.picked.is_empty() { "Pick at least one".to_string() } else { format!("{} picked", st.picked.len()) };
+                step(ui, 1, "Accounts", Some(&hint));
+                account_picker(ui, app, &mut st.picked);
+                ui.add_space(16.0);
+                step(ui, 3, "Server", None);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (i, (_, l, d)) in STRATEGIES.iter().enumerate() {
+                        if widgets::pill(ui, l, None, st.strategy == i).on_hover_text(*d).clicked() {
+                            st.strategy = i;
+                        }
+                    }
+                });
+                ui.label(RichText::new(STRATEGIES[st.strategy].2).size(11.0).color(p.mute));
             });
-            if ui.add_enabled(st.picked.len() >= 2 && st.befriend.is_none(), egui::Button::new("Befriend")).clicked() {
-                let ids = st.picked.clone();
-                st.befriend = Some(Task::spawn(&ctx, async move { ruvai_core::api::social::befriend_accounts(&ids).await }));
-            }
-            if st.befriend.is_some() {
-                ui.spinner();
+        };
+        if wide {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                left_col(ui, st);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    step(ui, 2, "Game", None);
+                    st.picker.show(ui);
+                });
+            });
+        } else {
+            left_col(ui, st);
+            step(ui, 2, "Game", None);
+            st.picker.show(ui);
+        }
+        let r = ui.cursor();
+        ui.painter().hline(r.left()..=r.left() + w, r.top(), Stroke::new(1.0, p.line));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let busy = st.running.is_some();
+            let n = st.picked.len();
+            let label = if busy {
+                "Launching…".to_string()
+            } else {
+                format!("Launch {} {}", if n > 0 { n.to_string() } else { String::new() }, if n == 1 { "account" } else { "accounts" })
+            };
+            let go = btn_ex(ui, Variant::Primary, Some(ic::PLAY), &label, n > 0 && st.picker.value.is_some() && !busy).clicked();
+            let hint = if n == 0 {
+                "Pick at least one account.".to_string()
+            } else if let Some(g) = &st.picker.value {
+                format!("{} · {}", g.name, STRATEGIES[st.strategy].1.to_lowercase())
+            } else {
+                "Pick a game.".into()
+            };
+            ui.label(RichText::new(hint).size(12.0).color(p.mute));
+            if go {
+                if let Some(g) = &st.picker.value {
+                    st.error = None;
+                    st.steps_from = LOG.lock().len();
+                    let profile = LaunchProfile { user_ids: st.picked.clone(), target: g.place_id.to_string(), strategy: STRATEGIES[st.strategy].0.into(), ..Default::default() };
+                    st.running = Some(Task::spawn(&ctx, run_profile(profile, 5)));
+                }
             }
         });
-    });
-
-    // ── Browser links ───────────────────────────────────────────────────
-    section(ui, "Browser");
-    card(ui, |ui| {
-        ui.label(RichText::new("Open Play buttons on roblox.com with Ruvai").strong());
-        small(ui, "Ruvai becomes the handler for roblox-player: and roblox: links, so your flags and mods apply when you play from the website.");
-        ui.horizontal(|ui| {
-            if ui.button("Use Ruvai for Roblox links").clicked() {
-                match register_handler(true) {
-                    Ok(()) => app.toast("success", "Done", "roblox.com Play buttons now open Ruvai."),
-                    Err(e) => app.toast("error", "Couldn't register", e.to_string()),
-                }
+        let steps: Vec<String> = {
+            let l = LOG.lock();
+            l.iter().skip(st.steps_from.min(l.len())).rev().take(6).rev().cloned().collect()
+        };
+        if st.steps_from > 0 || st.running.is_some() {
+            if !steps.is_empty() {
+                egui::Frame::new().fill(p.ink.gamma_multiply(0.4)).stroke(Stroke::new(1.0, p.line)).corner_radius(6).inner_margin(12).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for s in steps {
+                        ui.label(RichText::new(s).monospace().size(11.0).color(p.dim));
+                    }
+                });
             }
-            if ui.button("Give links back").clicked() {
-                match register_handler(false) {
-                    Ok(()) => app.toast("success", "Done", "Roblox links go back to the previous app."),
-                    Err(e) => app.toast("error", "Couldn't restore", e.to_string()),
+        }
+    });
+    ui.add_space(16.0);
+    let w = ui.available_width();
+    let two = w > 900.0;
+    let half = if two { (w - 16.0) / 2.0 } else { w };
+    let mut cards: Vec<Box<dyn FnMut(&mut Ui, &mut State, &mut App)>> = vec![
+        Box::new(|ui, st, app| follow_card(ui, st, app)),
+        Box::new(|ui, _, _| windows_card(ui)),
+        Box::new(|ui, st, app| friends_card(ui, st, app)),
+        Box::new(|ui, _, _| log_card(ui)),
+    ];
+    for pair in cards.chunks_mut(if two { 2 } else { 1 }) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            for c in pair.iter_mut() {
+                ui.vertical(|ui| {
+                    ui.set_width(half);
+                    card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        c(ui, st, app);
+                    });
+                });
+            }
+        });
+        ui.add_space(16.0);
+    }
+    profile_editor(app, st, &ctx);
+}
+
+fn follow_card(ui: &mut Ui, st: &mut State, app: &mut App) {
+    let p = widgets::pal(ui);
+    titled(ui, None, "Follow a player", 13.0);
+    ui.label(RichText::new("Join whatever server someone is in, with your active account.").size(12.0).color(p.mute));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let w = ui.available_width() - 70.0;
+        widgets::input(ui, &mut st.follow, "Username", w);
+        if btn_ex(ui, Variant::Secondary, None, "Join", !st.follow.trim().is_empty() && app.active_id().is_some() && st.follow_task.is_none()).clicked() {
+            if let Some(uid) = app.active_id() {
+                let name = st.follow.trim().to_string();
+                log(&format!("Following @{name}…"));
+                st.follow_task = Some(Task::spawn(ui.ctx(), async move {
+                    let u = ruvai_core::api::lookup_user(&name).await?;
+                    instances::launch_target(uid, Some(Target::follow(u.user_id)), ruvai_core::engine::no_progress()).await?;
+                    Ok(())
+                }));
+            }
+        }
+    });
+}
+
+fn windows_card(ui: &mut Ui) {
+    let p = widgets::pal(ui);
+    titled(ui, Some(ic::GRID2X2), "Windows", 13.0);
+    ui.label(RichText::new("Window tools (tiling and anti-AFK) are Windows-only for now. Sober runs each client in its own window you can arrange with your desktop's tiling.").size(12.0).color(p.mute));
+}
+
+fn friends_card(ui: &mut Ui, st: &mut State, app: &mut App) {
+    let p = widgets::pal(ui);
+    titled(ui, Some(ic::USER_PLUS), "Make Friends", 13.0);
+    ui.label(RichText::new("Friends your saved accounts with each other: one sends the request, the other accepts.").size(12.0).color(p.mute));
+    account_picker(ui, app, &mut st.mf_ids);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if widgets::tab_button(ui, "Everyone with everyone", None, !st.star).clicked() {
+            st.star = false;
+        }
+        if widgets::tab_button(ui, "Everyone with one", None, st.star).clicked() {
+            st.star = true;
+        }
+        if st.star {
+            let names: Vec<String> = st.mf_ids.iter().filter_map(|id| app.accounts.iter().find(|a| a.user_id == *id)).map(|a| a.label().to_string()).collect();
+            if !names.is_empty() {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                st.center = st.center.min(refs.len() - 1);
+                widgets::select(ui, "mf-center", &mut st.center, &refs, 160.0);
+            }
+        }
+    });
+    let busy = st.befriend.is_some();
+    if btn_ex(ui, Variant::Secondary, Some(ic::USERS), if busy { "Working…" } else { "Make friends" }, st.mf_ids.len() >= 2 && !busy).clicked() {
+        let ids = st.mf_ids.clone();
+        let center = st.star.then(|| ids.get(st.center).copied()).flatten();
+        log("Make Friends started.");
+        st.befriend = Some(Task::spawn(ui.ctx(), async move {
+            match center {
+                // Star: everyone befriends the centre account, one pair at a time.
+                Some(c) => {
+                    let mut n = 0;
+                    for id in ids.iter().filter(|i| **i != c) {
+                        n += ruvai_core::api::social::befriend_accounts(&[c, *id]).await.unwrap_or(0);
+                    }
+                    Ok(n)
                 }
+                None => ruvai_core::api::social::befriend_accounts(&ids).await,
+            }
+        }));
+    }
+}
+
+fn log_card(ui: &mut Ui) {
+    let p = widgets::pal(ui);
+    titled(ui, None, "Activity log", 13.0);
+    egui::Frame::new().fill(p.ink).stroke(Stroke::new(1.0, p.line)).corner_radius(6).inner_margin(12).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::ScrollArea::vertical().id_salt("tools-log").max_height(200.0).min_scrolled_height(200.0).stick_to_bottom(true).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let l = LOG.lock().clone();
+            if l.is_empty() {
+                ui.label(RichText::new("Launches, rejoins and tool results show up here.").monospace().size(11.0).color(p.mute));
+            }
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for line in l {
+                ui.add(egui::Label::new(RichText::new(line).monospace().size(11.0).color(p.dim)).wrap().selectable(true));
             }
         });
     });
 }
 
+fn profiles(app: &mut App, st: &mut State, ui: &mut Ui) {
+    let p = widgets::pal(ui);
+    let now = ui.input(|i| i.time);
+    ui.horizontal(|ui| {
+        ui.label(semibold("Launch profiles", 13.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if btn(ui, Variant::Ghost, Some(ic::PLUS), "New").clicked() {
+                st.editing = Some(LaunchProfile { id: format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)), ..Default::default() });
+            }
+        });
+    });
+    ui.add_space(8.0);
+    let list = settings::settings().profiles;
+    if list.is_empty() {
+        ui.label(RichText::new("Save a group of accounts + a game, then start them all with one click — here or from the tray.").size(12.0).color(p.mute));
+        return;
+    }
+    let gap = 12.0;
+    let w = ui.available_width();
+    let cols = ((w + gap) / (220.0 + gap)).floor().max(1.0) as usize;
+    let cw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let mut delete = None;
+    for row in list.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for pr in row {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(cw, 60.0), Sense::hover());
+                ui.painter().rect(r, 12, p.panel, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(12.0)).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                child.spacing_mut().item_spacing.x = 12.0;
+                let running = st.profile_running.as_ref().is_some_and(|(id, until)| *id == pr.id && *until > now);
+                if widgets::play_button(&mut child, 36.0).on_hover_text(format!("Run {}", pr.name)).clicked() && !running {
+                    st.profile_running = Some((pr.id.clone(), now + 4.0));
+                    start_profile(pr.clone());
+                }
+                child.vertical(|ui| {
+                    ui.set_width(cw - 24.0 - 48.0 - 52.0);
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(medium(&pr.name, 13.0)).truncate());
+                    let strat = PROFILE_STRATEGIES.iter().find(|x| x.0 == pr.strategy).map(|x| x.1).unwrap_or("");
+                    ui.add(egui::Label::new(RichText::new(format!("{} accounts · {strat}", pr.user_ids.len())).size(11.0).color(p.mute)).truncate());
+                });
+                if resp.hovered() || child.rect_contains_pointer(r) {
+                    child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::small_icon(ui, ic::TRASH2, 13.0, &format!("Delete {}", pr.name)).clicked() {
+                            delete = Some((pr.id.clone(), pr.name.clone()));
+                        }
+                        if widgets::small_icon(ui, ic::PENCIL, 13.0, &format!("Edit {}", pr.name)).clicked() {
+                            st.editing = Some(pr.clone());
+                        }
+                    });
+                }
+            }
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
+    if let Some((id, name)) = delete {
+        app.ask(format!("Delete {name}?"), move |_| {
+            SETTINGS.update(|s| s.profiles.retain(|x| x.id != id));
+        });
+    }
+}
+
+fn profile_editor(app: &App, st: &mut State, ctx: &egui::Context) {
+    let Some(pr) = &mut st.editing else { return };
+    let p = widgets::palette();
+    let title = if pr.name.is_empty() { "New launch profile" } else { "Edit profile" };
+    let mut done = None;
+    let open = widgets::modal(ctx, "profile-editor", title, false, |ui| {
+        ui.spacing_mut().item_spacing.y = 12.0;
+        widgets::input(ui, &mut pr.name, "Name, e.g. Grind squad", f32::INFINITY);
+        widgets::input(ui, &mut pr.target, "Place ID, game link or private server link", f32::INFINITY);
+        let mut job = pr.job_id.clone().unwrap_or_default();
+        widgets::input(ui, &mut job, "Server ID (optional)", f32::INFINITY);
+        pr.job_id = (!job.trim().is_empty()).then(|| job.trim().to_string());
+        ui.vertical(|ui| {
+            ui.label(RichText::new("Accounts").size(12.0).color(p.dim));
+            ui.add_space(4.0);
+            account_picker(ui, app, &mut pr.user_ids);
+        });
+        let labels: Vec<&str> = PROFILE_STRATEGIES.iter().map(|x| x.1).collect();
+        let mut i = PROFILE_STRATEGIES.iter().position(|x| x.0 == pr.strategy).unwrap_or(0);
+        if widgets::select(ui, "profile-strategy", &mut i, &labels, ui.available_width()) {
+            pr.strategy = PROFILE_STRATEGIES[i].0.into();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let ok = !pr.name.trim().is_empty() && !pr.target.trim().is_empty() && !pr.user_ids.is_empty();
+            if btn_ex(ui, Variant::Primary, None, "Save profile", ok).clicked() {
+                done = Some(true);
+            }
+            if widgets::ghost(ui, "Cancel").clicked() {
+                done = Some(false);
+            }
+        });
+    });
+    if done == Some(true) {
+        let pr = pr.clone();
+        SETTINGS.update(|s| {
+            match s.profiles.iter_mut().find(|x| x.id == pr.id) {
+                Some(x) => *x = pr,
+                None => s.profiles.push(pr),
+            }
+        });
+    }
+    if done.is_some() || !open {
+        st.editing = None;
+    }
+}
+
 /// Launch several accounts into one game, picking a server first.
-async fn run_profile(p: LaunchProfile, stagger: u32) -> anyhow::Result<usize> {
+pub async fn run_profile(p: LaunchProfile, stagger: u32) -> anyhow::Result<usize> {
     let first = p.user_ids.first().copied().ok_or_else(|| anyhow::anyhow!("Pick some accounts."))?;
     // Resolve links (share / private servers) once.
     let req = LaunchRequest { user_id: first, target: p.target.clone(), job_id: p.job_id.clone(), ..Default::default() };
@@ -223,17 +503,45 @@ async fn run_profile(p: LaunchProfile, stagger: u32) -> anyhow::Result<usize> {
             target.job_id = Some(s.id);
         }
     }
+    match &target.job_id {
+        Some(j) => log(&format!("Picked server {}… for {} accounts.", &j[..j.len().min(8)], p.user_ids.len())),
+        None if private => log("Joining the private server."),
+        None => log("No server with room for everyone; each account picks its own."),
+    }
     let mut n = 0;
     for (i, uid) in p.user_ids.iter().enumerate() {
         if i > 0 {
             tokio::time::sleep(std::time::Duration::from_secs(stagger as u64)).await;
         }
+        let name = ruvai_core::accounts::ACCOUNTS.get(*uid).map(|a| a.label().to_string()).unwrap_or_else(|| uid.to_string());
+        log(&format!("Launching {name} ({}/{})…", i + 1, p.user_ids.len()));
         match instances::launch_target(*uid, Some(target.clone()), ruvai_core::engine::no_progress()).await {
             Ok(_) => n += 1,
-            Err(e) => notify("error", "Launch failed", e.to_string(), None),
+            Err(e) => {
+                log(&format!("{name}: {e}"));
+                notify("error", "Launch failed", e.to_string(), None)
+            }
         }
     }
     Ok(n)
+}
+
+static PRESET: parking_lot::Mutex<Option<u64>> = parking_lot::Mutex::new(None);
+
+/// Open the tools page with this place filled in (from the game panel).
+pub fn preset_place(place_id: u64) {
+    *PRESET.lock() = Some(place_id);
+}
+
+/// Run a saved launch profile in the background.
+pub fn start_profile(p: LaunchProfile) {
+    rt::spawn(async move {
+        let name = p.name.clone();
+        match run_profile(p, 5).await {
+            Ok(n) => notify("success", format!("Profile “{name}”"), format!("Started {n} accounts"), None),
+            Err(e) => notify("error", format!("Profile “{name}”"), e.to_string(), None),
+        }
+    });
 }
 
 /// Move a running client to another server of the same game.
@@ -279,7 +587,7 @@ fn rand_index(n: usize) -> usize {
 }
 
 /// Become (or stop being) the handler for roblox-player: / roblox: links.
-fn register_handler(on: bool) -> anyhow::Result<()> {
+pub fn register_handler(on: bool) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     {
         let apps = ruvai_core::paths::home().join(".local/share/applications");

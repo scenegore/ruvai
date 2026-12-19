@@ -1,499 +1,774 @@
-use crate::app::App;
+//! Accounts, like Kuro's: Quick Login / Cookie, online status, every
+//! account's health at a glance, and the saved accounts list.
+
+use crate::app::{App, Route};
+use crate::icon_codes as ic;
 use crate::rt::{Remote, Task};
-use crate::widgets::{self, card, muted, section, small};
-use egui::{Color32, RichText, Ui, Vec2};
+use crate::widgets::{self, Variant, btn, btn_ex, card, medium, semibold};
+use egui::{RichText, Sense, Stroke, Ui, Vec2};
 use ruvai_core::accounts::{ACCOUNTS, Account};
-use ruvai_core::api::{self, Thumb, economy::AccountHealth};
+use ruvai_core::api::{self, Thumb, economy::AccountHealth, social};
 use ruvai_core::auth::{self, QuickLogin, QuickLoginStatus};
 use ruvai_core::instances::LaunchRequest;
 use std::collections::HashMap;
+
+const STATUS_LABELS: [(&str, &str); 6] = [
+    ("AllUsers", "Everyone"),
+    ("FriendsFollowingAndFollowers", "Friends, following & followers"),
+    ("FriendsAndFollowing", "Friends & following"),
+    ("Friends", "Friends only"),
+    ("TrustedFriends", "Trusted friends only"),
+    ("NoOne", "No one (appear offline)"),
+];
+
+fn status_label(v: &str) -> String {
+    STATUS_LABELS.iter().find(|x| x.0 == v).map(|x| x.1.to_string()).unwrap_or_else(|| v.to_string())
+}
+
+enum Quick {
+    Starting(Task<QuickLogin>),
+    Code { q: QuickLogin, linked: Option<String>, poll: Option<Task<QuickLoginStatus>>, last: f64, copied: f64 },
+    Redeeming(Task<(Account, bool)>),
+    Done(String, bool),
+    Ended(String),
+    Error(String),
+}
 
 #[derive(Default)]
 pub struct State {
     heads: Remote<HashMap<u64, String>>,
     heads_for: Vec<u64>,
+    quick: Option<Quick>,
+    cookie_open: bool,
     cookie: String,
-    adding: Option<Task<(Account, bool)>>,
-    quick: Option<QuickLogin>,
-    quick_create: Option<Task<QuickLogin>>,
-    quick_poll: Option<Task<QuickLoginStatus>>,
-    quick_redeem: Option<Task<(Account, bool)>>,
-    quick_linked: Option<String>,
-    last_poll: f64,
-    health: HashMap<u64, Remote<AccountHealth>>,
+    busy: Option<Task<String>>,
+    msg: Option<(bool, String)>,
+    status: Remote<(String, Vec<String>)>,
+    status_for: Option<u64>,
+    status_set: Option<Task<String>>,
+    status_msg: Option<(bool, String)>,
+    health: HashMap<u64, AccountHealth>,
+    health_task: Option<Task<Vec<Result<AccountHealth, (u64, String)>>>>,
+    failed: Vec<u64>,
     editing: Option<(u64, String, String)>,
-    confirm_remove: Option<u64>,
-    refreshing: HashMap<u64, Task<()>>,
-    filter: String,
-    tag_filter: Option<String>,
-    selected: Vec<u64>,
-    backup: BackupUi,
 }
 
-#[derive(Default)]
-struct BackupUi {
-    path: Option<std::path::PathBuf>,
-    info: Option<ruvai_core::backup::BackupInfo>,
-    password: String,
-    export_password: String,
-    export_accounts: bool,
-    message: Option<String>,
+impl State {
+    /// Open the Quick Login dialog (also used from Home's welcome card).
+    pub fn start_quick(&mut self, ctx: &egui::Context) {
+        self.quick = Some(Quick::Starting(Task::spawn(ctx, auth::quick_login_create())));
+    }
+
+    /// Open the "Sign in with a cookie" dialog.
+    pub fn open_cookie(&mut self) {
+        self.cookie_open = true;
+    }
+
+    /// The last result of adding an account (for pages that host the dialogs).
+    pub fn message(&self) -> Option<(bool, String)> {
+        self.msg.clone()
+    }
+}
+
+/// Quick Login / cookie dialogs and their background work, for pages other
+/// than Accounts that let you sign in (onboarding).
+pub fn dialogs(app: &mut App, st: &mut State, ctx: &egui::Context) {
+    poll(app, st, ctx);
+    quick_dialog(app, st, ctx);
+    cookie_dialog(st, ctx);
 }
 
 pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
+    let p = widgets::pal(ui);
     let ctx = ui.ctx().clone();
     st.heads.poll();
-    for h in st.health.values_mut() {
-        h.poll();
-    }
-    poll_tasks(app, st, &ctx);
-
-    widgets::heading(ui, "Accounts");
-    if ruvai_core::vault::key_source() == ruvai_core::vault::KeySource::File {
-        small(ui, "⚠ No system key store was found, so the account key is kept in a private file in Ruvai's data folder.");
-    }
-
-    add_panel(app, st, ui, &ctx);
-
+    st.status.poll();
+    poll(app, st, &ctx);
     let ids: Vec<u64> = app.accounts.iter().map(|a| a.user_id).collect();
     if ids != st.heads_for {
         st.heads_for = ids.clone();
         st.heads.load(&ctx, async move { Ok(api::thumbnails(Thumb::Headshot, &ids, "150x150").await) });
     }
-
-    section(ui, &format!("Saved accounts ({})", app.accounts.len()));
-    let mut tags: Vec<String> = app.accounts.iter().flat_map(|a| a.tags.clone()).collect();
-    tags.sort();
-    tags.dedup();
-    ui.horizontal_wrapped(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text("Filter").desired_width(160.0));
-        if !tags.is_empty() {
-            if ui.selectable_label(st.tag_filter.is_none(), "All").clicked() {
-                st.tag_filter = None;
-            }
-            for t in &tags {
-                if ui.selectable_label(st.tag_filter.as_ref() == Some(t), format!("#{t}")).clicked() {
-                    st.tag_filter = Some(t.clone());
-                }
-            }
-        }
-        ui.separator();
-        if !st.selected.is_empty() {
-            if ui.button(format!("▶ Launch {} selected", st.selected.len())).clicked() {
-                for uid in st.selected.clone() {
-                    app.launch(LaunchRequest { user_id: uid, ..Default::default() });
-                }
-            }
-            if ui.button("Check health").clicked() {
-                for uid in st.selected.clone() {
-                    let mut r = Remote::default();
-                    r.load(&ctx, api::economy::account_health(uid));
-                    st.health.insert(uid, r);
-                }
-            }
-            if ui.button("Clear selection").clicked() {
-                st.selected.clear();
-            }
-        } else if ui.button("Check all").on_hover_text("Robux, Premium, email, 2-step, limiteds for every account").clicked() {
-            for a in &app.accounts {
-                let mut r = Remote::default();
-                r.load(&ctx, api::economy::account_health(a.user_id));
-                st.health.insert(a.user_id, r);
-            }
-        }
+    let mut quick = false;
+    let mut cookie = false;
+    widgets::page_header(ui, "Accounts", Some("Stored encrypted on this device. Ruvai never sends your cookies anywhere except Roblox."), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        cookie = btn(ui, Variant::Secondary, Some(ic::KEY_ROUND), "Cookie").clicked();
+        quick = btn(ui, Variant::Primary, Some(ic::QR_CODE), "Quick Login").clicked();
     });
-
-    let active = app.active_id();
-    let heads = st.heads.data.clone().unwrap_or_default();
-    let filter = st.filter.to_lowercase();
-    for a in app.accounts.clone() {
-        if !filter.is_empty() && !a.username.to_lowercase().contains(&filter) && !a.alias.to_lowercase().contains(&filter) {
-            continue;
-        }
-        if let Some(t) = &st.tag_filter {
-            if !a.tags.contains(t) {
-                continue;
-            }
-        }
-        account_row(app, st, ui, &ctx, &a, active == Some(a.user_id), heads.get(&a.user_id).map(String::as_str));
+    if quick {
+        st.start_quick(&ctx);
+    }
+    if cookie {
+        st.cookie_open = true;
+    }
+    if ruvai_core::vault::key_source() == ruvai_core::vault::KeySource::File {
+        widgets::notice(ui, "No system key store was found, so the account key is kept in a private file in Ruvai's data folder.", false);
+        ui.add_space(12.0);
+    }
+    if let Some((err, m)) = &st.msg {
+        widgets::notice(ui, m.clone(), *err);
+        ui.add_space(16.0);
     }
     if app.accounts.is_empty() {
-        widgets::empty(ui, "No accounts yet. Add one above.");
-    }
-
-    backup_panel(app, st, ui);
-}
-
-fn poll_tasks(app: &mut App, st: &mut State, ctx: &egui::Context) {
-    if let Some(t) = &mut st.adding {
-        if let Some(r) = t.take() {
-            st.adding = None;
-            added(app, st, r);
-        }
-    }
-    if let Some(t) = &mut st.quick_create {
-        if let Some(r) = t.take() {
-            st.quick_create = None;
-            match r {
-                Ok(q) => st.quick = Some(q),
-                Err(e) => app.toast("error", "Quick Login", e),
-            }
-        }
-    }
-    if let Some(t) = &mut st.quick_redeem {
-        if let Some(r) = t.take() {
-            st.quick_redeem = None;
-            st.quick = None;
-            st.quick_linked = None;
-            added(app, st, r);
-        }
-    }
-    if let Some(t) = &mut st.quick_poll {
-        if let Some(r) = t.take() {
-            st.quick_poll = None;
-            match r {
-                Ok(QuickLoginStatus::Validated) => {
-                    if let Some(q) = st.quick.clone() {
-                        st.quick_redeem = Some(Task::spawn(ctx, async move {
-                            let cookie = auth::quick_login_redeem(&q).await?;
-                            auth::add_account(&cookie).await
-                        }));
-                    }
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.add_space(48.0);
+                ui.label(medium("No accounts yet", 15.0));
+                ui.add_space(4.0);
+                ui.set_max_width(400.0);
+                ui.add(egui::Label::new(RichText::new("Quick Login is the easiest: Ruvai shows a code, you approve it on your phone, and you're in. No password typed here.").size(13.0).color(p.dim)).wrap());
+                ui.add_space(20.0);
+                if btn(ui, Variant::Primary, Some(ic::QR_CODE), "Start Quick Login").clicked() {
+                    st.start_quick(&ctx);
                 }
-                Ok(QuickLoginStatus::Linked(name)) => st.quick_linked = Some(name.unwrap_or_else(|| "your account".into())),
-                Ok(QuickLoginStatus::Cancelled) => {
-                    st.quick = None;
-                    app.toast("warning", "Quick Login cancelled", "");
-                }
-                Ok(QuickLoginStatus::Expired) => {
-                    st.quick = None;
-                    app.toast("warning", "Code expired", "Get a new code and try again.");
-                }
-                Ok(QuickLoginStatus::Pending) => {}
-                Err(e) => app.toast("error", "Quick Login", e),
-            }
-        }
-    }
-    // Poll the Quick Login status every 3 s while a code is shown.
-    let now = ctx.input(|i| i.time);
-    if let Some(q) = st.quick.clone() {
-        if st.quick_poll.is_none() && st.quick_redeem.is_none() && now - st.last_poll > 3.0 {
-            st.last_poll = now;
-            st.quick_poll = Some(Task::spawn(ctx, async move { auth::quick_login_status(&q).await }));
-        }
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
-    }
-    let done: Vec<u64> = st.refreshing.iter_mut().filter_map(|(k, t)| t.take().map(|r| (k, r))).map(|(k, r)| {
-        match r {
-            Ok(()) => app.toast("success", "Session refreshed", "Other sessions of this account were signed out."),
-            Err(e) => app.toast("error", "Refresh failed", e),
-        }
-        *k
-    }).collect();
-    for k in done {
-        st.refreshing.remove(&k);
-    }
-}
-
-fn added(app: &mut App, st: &mut State, r: Result<(Account, bool), String>) {
-    match r {
-        Ok((a, existed)) => {
-            st.cookie.clear();
-            app.toast("success", if existed { "Account updated" } else { "Account added" }, a.label().to_string());
-            if app.active_id().is_none() {
-                app.set_active(a.user_id);
-            }
-            app.refresh_accounts();
-        }
-        Err(e) => app.toast("error", "Couldn't add account", e),
-    }
-}
-
-fn add_panel(_app: &mut App, st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
-    card(ui, |ui| {
-        ui.label(RichText::new("Add an account").strong());
-        ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            ui.label(RichText::new("Quick Login").strong());
-            small(ui, "Roblox's official sign-in with a code. Nothing is typed into Ruvai.");
-            match (&st.quick, &st.quick_linked) {
-                (Some(q), None) => {
-                    ui.label(RichText::new(&q.code).size(30.0).strong().monospace());
-                    small(ui, "On a device where you're signed in, open roblox.com/crossdevicelogin (or Settings › Quick Log In) and enter this code.");
-                    if ui.button("Open roblox.com/crossdevicelogin").clicked() {
-                        let _ = open::that("https://www.roblox.com/crossdevicelogin");
-                    }
-                    if ui.button("Cancel").clicked() {
-                        st.quick = None;
-                    }
-                }
-                (Some(_), Some(name)) => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(format!("Linked to {name}. Confirm on your other device…"));
-                    });
-                }
-                (None, _) => {
-                    let busy = st.quick_create.is_some() || st.quick_redeem.is_some();
-                    if ui.add_enabled(!busy, egui::Button::new("Get a code")).clicked() {
-                        st.quick_linked = None;
-                        st.quick_create = Some(Task::spawn(ctx, auth::quick_login_create()));
-                    }
-                    if busy {
-                        ui.spinner();
-                    }
-                }
-            }
-            let ui = &mut cols[1];
-            ui.label(RichText::new("Paste a cookie").strong());
-            small(ui, "The .ROBLOSECURITY cookie from a browser where you're signed in. It's encrypted on this computer.");
-            ui.add(egui::TextEdit::singleline(&mut st.cookie).password(true).hint_text("_|WARNING:-DO-NOT-SHARE-THIS…").desired_width(f32::INFINITY));
-            ui.horizontal(|ui| {
-                let ok = !st.cookie.trim().is_empty() && st.adding.is_none();
-                if ui.add_enabled(ok, egui::Button::new("Add")).clicked() {
-                    let c = st.cookie.clone();
-                    st.adding = Some(Task::spawn(ctx, async move { auth::add_account(&c).await }));
-                }
-                if st.adding.is_some() {
-                    ui.spinner();
-                }
+                ui.add_space(48.0);
             });
         });
+    } else {
+        online_status(app, st, ui);
+        ui.add_space(16.0);
+        health_card(app, st, ui);
+        ui.add_space(16.0);
+        list(app, st, ui);
+    }
+    quick_dialog(app, st, &ctx);
+    cookie_dialog(st, &ctx);
+}
+
+fn poll(app: &mut App, st: &mut State, ctx: &egui::Context) {
+    if let Some(t) = &mut st.busy {
+        if let Some(r) = t.take() {
+            st.busy = None;
+            st.msg = Some(match r {
+                Ok(m) => (false, m),
+                Err(e) => (true, e),
+            });
+            app.refresh_accounts();
+            if app.active_id().is_none() {
+                if let Some(a) = app.accounts.first().map(|a| a.user_id) {
+                    app.set_active(a);
+                }
+            }
+        }
+    }
+    if let Some(t) = &mut st.status_set {
+        if let Some(r) = t.take() {
+            st.status_set = None;
+            st.status_msg = Some(match r {
+                Ok(m) => (false, m),
+                Err(e) => (true, e),
+            });
+            st.status.clear();
+        }
+    }
+    if let Some(t) = &mut st.health_task {
+        if let Some(r) = t.take() {
+            st.health_task = None;
+            if let Ok(list) = r {
+                for x in list {
+                    match x {
+                        Ok(h) => {
+                            st.health.insert(h.user_id, h);
+                        }
+                        Err((id, _)) => st.failed.push(id),
+                    }
+                }
+            }
+        }
+    }
+    // Quick Login state machine.
+    let now = ctx.input(|i| i.time);
+    let next = match &mut st.quick {
+        Some(Quick::Starting(t)) => t.take().map(|r| match r {
+            Ok(q) => Quick::Code { q, linked: None, poll: None, last: now, copied: 0.0 },
+            Err(e) => Quick::Error(e),
+        }),
+        Some(Quick::Code { q, linked, poll, last, .. }) => {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            let mut out = None;
+            if let Some(t) = poll {
+                if let Some(r) = t.take() {
+                    *poll = None;
+                    match r {
+                        Ok(QuickLoginStatus::Validated) => {
+                            let q = q.clone();
+                            out = Some(Quick::Redeeming(Task::spawn(ctx, async move {
+                                let cookie = auth::quick_login_redeem(&q).await?;
+                                auth::add_account(&cookie).await
+                            })));
+                        }
+                        Ok(QuickLoginStatus::Linked(name)) => *linked = Some(name.unwrap_or_default()),
+                        Ok(QuickLoginStatus::Cancelled) => out = Some(Quick::Ended("The sign-in was cancelled on the other device.".into())),
+                        Ok(QuickLoginStatus::Expired) => out = Some(Quick::Ended("This code expired.".into())),
+                        Ok(QuickLoginStatus::Pending) => {}
+                        Err(e) => out = Some(Quick::Error(e)),
+                    }
+                }
+            } else if now - *last > 2.5 {
+                *last = now;
+                let q = q.clone();
+                *poll = Some(Task::spawn(ctx, async move { auth::quick_login_status(&q).await }));
+            }
+            out
+        }
+        Some(Quick::Redeeming(t)) => t.take().map(|r| match r {
+            Ok((a, existed)) => Quick::Done(a.username.clone(), existed),
+            Err(e) => Quick::Error(e),
+        }),
+        _ => None,
+    };
+    if let Some(n) = next {
+        if let Quick::Done(..) = n {
+            app.refresh_accounts();
+            if app.active_id().is_none() {
+                if let Some(a) = app.accounts.first().map(|a| a.user_id) {
+                    app.set_active(a);
+                }
+            }
+        }
+        st.quick = Some(n);
+    }
+}
+
+fn quick_dialog(app: &mut App, st: &mut State, ctx: &egui::Context) {
+    let Some(q) = &mut st.quick else { return };
+    let p = widgets::palette();
+    let mut close = false;
+    let mut restart = false;
+    let now = ctx.input(|i| i.time);
+    let open = widgets::modal(ctx, "quick-login", "Quick Login", false, |ui| {
+        ui.spacing_mut().item_spacing.y = 16.0;
+        match q {
+            Quick::Starting(_) | Quick::Redeeming(_) => {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(15.0).color(p.dim));
+                    ui.label(RichText::new(if matches!(q, Quick::Starting(_)) { "Getting a code from Roblox…" } else { "Signing in…" }).size(13.0).color(p.dim));
+                });
+            }
+            Quick::Code { q, linked, copied, .. } => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let t = |s: &str, fg: bool| RichText::new(s).size(13.0).color(if fg { p.fg } else { p.dim });
+                    ui.label(t("On a phone or browser that's already signed in, open ", false));
+                    ui.label(t("Settings › Quick Log In", true));
+                    ui.label(t(" or go to ", false));
+                    if ui.add(egui::Label::new(t("roblox.com/crossdevicelogin", true).underline()).sense(Sense::click())).clicked() {
+                        let _ = open::that("https://www.roblox.com/crossdevicelogin");
+                    }
+                    ui.label(t(" and enter this code.", false));
+                });
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 76.0), Sense::click());
+                ui.painter().rect(r, 8, p.ink, Stroke::new(1.0, if resp.hovered() { p.fg } else { p.line_strong }), egui::StrokeKind::Inside);
+                let mut job = egui::text::LayoutJob::default();
+                job.append(&q.code, 0.0, egui::text::TextFormat { font_id: egui::FontId::monospace(30.0), color: p.fg, extra_letter_spacing: 9.0, ..Default::default() });
+                let g = ui.painter().layout_job(job);
+                let total = g.size().x + 28.0;
+                let start = r.center().x - total / 2.0;
+                ui.painter().galley(egui::pos2(start, r.center().y - g.size().y / 2.0), g.clone(), p.fg);
+                let icon = if now - *copied < 1.5 { ic::CHECK } else { ic::COPY };
+                ui.painter().text(egui::pos2(start + g.size().x + 20.0, r.center().y), egui::Align2::CENTER_CENTER, icon, widgets::font_icon(16.0), if resp.hovered() { p.fg } else { p.mute });
+                if resp.on_hover_text("Copy code").clicked() {
+                    ui.ctx().copy_text(q.code.clone());
+                    *copied = now;
+                }
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0).color(p.dim));
+                    let t = match linked {
+                        Some(n) if !n.is_empty() => format!("Code entered by {n}. Confirm it on that device."),
+                        Some(_) => "Code entered. Confirm it on that device.".into(),
+                        None => "Waiting for the code to be entered…".into(),
+                    };
+                    ui.label(RichText::new(t).size(13.0).color(p.dim));
+                });
+            }
+            Quick::Done(name, existed) => {
+                widgets::notice(ui, format!("{}@{name}.", if *existed { "Signed in again as " } else { "Added " }), false);
+            }
+            Quick::Ended(m) => widgets::notice(ui, m.clone(), false),
+            Quick::Error(m) => widgets::notice(ui, m.clone(), true),
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let done = matches!(q, Quick::Done(..));
+            if btn(ui, if done { Variant::Primary } else { Variant::Ghost }, None, if done { "Done" } else { "Cancel" }).clicked() {
+                close = true;
+            }
+            if matches!(q, Quick::Ended(_) | Quick::Error(_)) && btn(ui, Variant::Secondary, None, "Get a new code").clicked() {
+                restart = true;
+            }
+        });
+    });
+    if restart {
+        st.start_quick(ctx);
+    } else if close || !open {
+        st.quick = None;
+    }
+    let _ = app;
+}
+
+fn cookie_dialog(st: &mut State, ctx: &egui::Context) {
+    if !st.cookie_open {
+        return;
+    }
+    let p = widgets::palette();
+    let mut close = false;
+    let open = widgets::modal(ctx, "cookie", "Add with cookie", false, |ui| {
+        ui.add(egui::Label::new(RichText::new("Paste a .ROBLOSECURITY value. Only paste cookies for accounts you own — anyone with it can use the account.").size(13.0).color(p.dim)).wrap());
+        ui.add_space(12.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut st.cookie)
+                .password(true)
+                .hint_text(RichText::new("_|WARNING:-DO-NOT-SHARE-THIS…").color(p.mute))
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(10, 7)),
+        );
+        ui.add_space(20.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if btn_ex(ui, Variant::Primary, None, "Add account", !st.cookie.trim().is_empty() && st.busy.is_none()).clicked() {
+                let c = std::mem::take(&mut st.cookie);
+                st.msg = None;
+                st.busy = Some(Task::spawn(ui.ctx(), async move {
+                    let (a, existed) = auth::add_account(c.trim()).await?;
+                    Ok(if existed { format!("Updated @{}.", a.username) } else { format!("Added @{}.", a.username) })
+                }));
+                close = true;
+            }
+            if widgets::ghost(ui, "Cancel").clicked() {
+                close = true;
+            }
+        });
+    });
+    if close || !open {
+        st.cookie_open = false;
+    }
+}
+
+fn online_status(app: &App, st: &mut State, ui: &mut Ui) {
+    let p = widgets::pal(ui);
+    if st.status_for != app.active_id() {
+        st.status_for = app.active_id();
+        st.status.clear();
+        st.status_msg = None;
+    }
+    st.status.ensure(ui.ctx(), social::online_status_setting);
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            widgets::icon(ui, ic::EYE_OFF, 14.0, p.fg);
+            ui.label(medium("Online status", 13.0));
+            if let Some(a) = app.active_account() {
+                ui.label(RichText::new(format!("· @{}", a.username)).size(13.0).color(p.mute));
+            }
+        });
+        ui.add(egui::Label::new(RichText::new("Who can see when you're online or in a game. This is Roblox's own privacy setting, so it applies everywhere — website, app and Ruvai.").size(12.0).color(p.mute)).wrap());
+        ui.add_space(10.0);
+        match st.status.data.clone() {
+            None => {
+                if let Some(e) = &st.status.error {
+                    widgets::notice(ui, e.clone(), true);
+                } else {
+                    ui.add(egui::Spinner::new().size(14.0).color(p.mute));
+                }
+            }
+            Some((current, options)) => {
+                let offline = ["NoOne", "TrustedFriends", "Friends"].into_iter().find(|o| options.iter().any(|x| x == o));
+                let busy = st.status_set.is_some();
+                let mut set = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                    let mut chip = |ui: &mut Ui, value: &str, label: String, strong: bool| {
+                        let on = current == value;
+                        let font = if strong || on { widgets::font_medium(13.0) } else { widgets::font(13.0) };
+                        let g = ui.painter().layout_no_wrap(label, font, egui::Color32::PLACEHOLDER);
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 36.0), if busy { Sense::hover() } else { Sense::click() });
+                        let (fill, stroke, fg) = if on { (p.fg, p.fg, p.ink) } else if resp.hovered() { (p.hover, p.line_strong, p.fg) } else { (egui::Color32::TRANSPARENT, p.line_strong, if strong { p.fg } else { p.dim }) };
+                        ui.painter().rect(r, 6, fill, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+                        ui.painter().galley(r.center() - g.size() / 2.0, g, fg);
+                        if resp.clicked() {
+                            set = Some(value.to_string());
+                        }
+                    };
+                    if let Some(o) = offline {
+                        chip(ui, o, "Appear offline".into(), true);
+                    }
+                    for o in options.iter().filter(|o| Some(o.as_str()) != offline) {
+                        chip(ui, o, status_label(o), false);
+                    }
+                    if busy {
+                        ui.add(egui::Spinner::new().size(14.0).color(p.mute));
+                    }
+                });
+                if let Some(v) = set {
+                    st.status_msg = None;
+                    st.status_set = Some(Task::spawn(ui.ctx(), async move {
+                        social::set_online_status_setting(&v).await?;
+                        Ok(format!("Online status now visible to: {}.", status_label(&v)))
+                    }));
+                }
+            }
+        }
+        if let Some((err, m)) = &st.status_msg {
+            ui.add_space(8.0);
+            widgets::notice(ui, m.clone(), *err);
+        }
     });
 }
 
-fn account_row(app: &mut App, st: &mut State, ui: &mut Ui, ctx: &egui::Context, a: &Account, active: bool, head: Option<&str>) {
+fn days(t: Option<i64>) -> String {
+    let Some(t) = t else { return "never".into() };
+    match (ruvai_core::accounts::now_ms() - t) / 86_400_000 {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        d => format!("{d} days ago"),
+    }
+}
+
+fn num(n: Option<i64>) -> String {
+    n.map(widgets::commas).unwrap_or("—".into())
+}
+
+fn chip(ui: &mut Ui, ok: Option<bool>, label: &str) {
     let p = widgets::pal(ui);
-    let running = app.instances.iter().filter(|i| i.user_id == a.user_id).count();
+    let text = format!("{label} {}", match ok {
+        None => "?",
+        Some(true) => ic::CHECK,
+        Some(false) => ic::X,
+    });
+    let (fill, stroke, fg, font) = match ok {
+        None => (egui::Color32::TRANSPARENT, p.line, p.mute, widgets::font(10.0)),
+        Some(true) => (egui::Color32::TRANSPARENT, p.line_strong, p.dim, widgets::font(10.0)),
+        Some(false) => (p.fg, p.fg, p.ink, widgets::font_semibold(10.0)),
+    };
+    let g = ui.painter().layout_no_wrap(text, font, fg);
+    let (r, _) = ui.allocate_exact_size(g.size() + Vec2::new(12.0, 4.0), Sense::hover());
+    ui.painter().rect(r, 4, fill, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    ui.painter().galley(r.min + Vec2::new(6.0, 2.0), g, fg);
+}
+
+fn check_all(app: &App, st: &mut State, ctx: &egui::Context) {
+    st.failed.clear();
+    let ids: Vec<u64> = app.accounts.iter().map(|a| a.user_id).collect();
+    st.health_task = Some(Task::spawn(ctx, async move {
+        let mut out = vec![];
+        for id in ids {
+            out.push(api::economy::account_health(id).await.map_err(|e| (id, e.to_string())));
+        }
+        Ok(out)
+    }));
+}
+
+fn health_card(app: &mut App, st: &mut State, ui: &mut Ui) {
+    let p = widgets::pal(ui);
+    let now = ruvai_core::accounts::now_ms();
+    let oldest = app.accounts.iter().map(|a| st.health.get(&a.user_id).map(|h| h.checked_at).unwrap_or(0)).min().unwrap_or(now);
+    if st.health_task.is_none() && now - oldest > 15 * 60_000 && st.failed.is_empty() {
+        check_all(app, st, ui.ctx());
+    }
+    let busy = st.health_task.is_some();
+    let checked: Vec<&AccountHealth> = app.accounts.iter().filter_map(|a| st.health.get(&a.user_id)).collect();
+    let signed: Vec<&&AccountHealth> = checked.iter().filter(|h| h.valid).collect();
+    let problems = checked.iter().filter(|h| !h.valid || h.email_verified == Some(false) || h.two_step == Some(false)).count();
+    let sum = |f: &dyn Fn(&AccountHealth) -> Option<i64>| -> i64 { signed.iter().map(|h| f(h).unwrap_or(0)).sum() };
+    let last = checked.iter().map(|h| h.checked_at).min();
+    let mut again = false;
+    let mut sign_in = false;
     card(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let mut sel = st.selected.contains(&a.user_id);
-            if ui.checkbox(&mut sel, "").changed() {
-                if sel {
-                    st.selected.push(a.user_id);
-                } else {
-                    st.selected.retain(|u| *u != a.user_id);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            widgets::icon(ui, ic::HEART_PULSE, 14.0, p.fg);
+            ui.label(medium("All accounts", 13.0));
+            let t = if busy {
+                "checking…".to_string()
+            } else if let Some(l) = last {
+                let m = (now - l) / 60_000;
+                format!("checked {}", if m < 1 { "just now".into() } else if m < 60 { format!("{m} min ago") } else { format!("{} h ago", m / 60) })
+            } else {
+                String::new()
+            };
+            ui.label(RichText::new(t).size(11.0).color(p.mute));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                again = btn_ex(ui, Variant::Secondary, Some(ic::REFRESH_CW), "Check again", !busy).clicked();
+            });
+        });
+        let summary = if checked.is_empty() {
+            "Checking your accounts…".to_string()
+        } else if problems > 0 {
+            format!("{problems} account{} need{} attention.", if problems == 1 { "" } else { "s" }, if problems == 1 { "s" } else { "" })
+        } else {
+            "Everything looks good.".into()
+        };
+        ui.label(RichText::new(summary).size(12.0).color(p.mute));
+        if checked.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        let premium = signed.iter().filter(|h| h.premium == Some(true)).count();
+        let lim = |i: usize| -> i64 { signed.iter().filter_map(|h| h.limiteds).map(|l| [l.0 as i64, l.1, l.2][i]).sum() };
+        let stats: [(&str, String, Option<String>); 4] = [
+            ("Signed in", format!("{} / {}", signed.len(), app.accounts.len()), (premium > 0).then(|| format!("{premium} with Premium"))),
+            ("Robux", format!("R$ {}", widgets::commas(sum(&|h| h.robux))), None),
+            ("Pending", format!("R$ {}", widgets::commas(sum(&|h| h.pending_robux))), Some("from sales, past year".into())),
+            ("Limiteds value", widgets::commas(lim(2)), Some(format!("{} items · RAP {}", widgets::commas(lim(0)), widgets::commas(lim(1))))),
+        ];
+        let w = ui.available_width();
+        let cols = if w > 640.0 { 4 } else { 2 };
+        let cw = (w - 8.0 * (cols as f32 - 1.0)) / cols as f32;
+        for row in stats.chunks(cols) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (k, v, sub) in row {
+                    egui::Frame::new().stroke(Stroke::new(1.0, p.line)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                        ui.set_width(cw - 26.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            widgets::caps(ui, k);
+                            ui.label(semibold(v, 15.0));
+                            if let Some(s) = sub {
+                                ui.label(RichText::new(s).size(10.0).color(p.mute));
+                            }
+                        });
+                    });
+                }
+            });
+            ui.add_space(8.0);
+        }
+        // Table.
+        egui::Frame::new().stroke(Stroke::new(1.0, p.line)).corner_radius(6).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let w = ui.available_width();
+            let cols = [w * 0.22, w * 0.2, w * 0.11, w * 0.11, w * 0.13, w * 0.12, w * 0.11];
+            let row = |ui: &mut Ui, cells: &mut dyn FnMut(&mut Ui, usize)| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for (i, cw) in cols.iter().enumerate() {
+                        let right = matches!(i, 2 | 3 | 4 | 6);
+                        let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+                        ui.allocate_ui_with_layout(Vec2::new(*cw, 36.0), layout, |ui| {
+                            ui.set_min_size(Vec2::new(*cw, 36.0));
+                            ui.add_space(if i == 0 || i == 6 { 12.0 } else { 8.0 });
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            cells(ui, i);
+                        });
+                    }
+                });
+            };
+            row(ui, &mut |ui, i| {
+                widgets::caps(ui, ["Account", "Status", "Robux", "Pending", "Limiteds", "Security", "Last used"][i]);
+            });
+            for a in app.accounts.clone() {
+                let r = ui.cursor();
+                ui.painter().hline(r.left()..=r.left() + w, r.top(), Stroke::new(1.0, p.line));
+                let h = st.health.get(&a.user_id).cloned();
+                row(ui, &mut |ui, i| match (&h, i) {
+                    (_, 0) => {
+                        ui.add(egui::Label::new(medium(format!("@{}", a.username), 12.0)).truncate());
+                    }
+                    (None, 1) => {
+                        let t = if st.failed.contains(&a.user_id) { "Couldn't reach Roblox — try again." } else if busy { "Checking…" } else { "—" };
+                        ui.label(RichText::new(t).size(12.0).color(p.mute));
+                    }
+                    (None, _) => {}
+                    (Some(h), 1) => {
+                        if h.valid {
+                            chip(ui, Some(true), "Signed in");
+                        } else if btn(ui, Variant::Primary, Some(ic::QR_CODE), "Sign in again").clicked() {
+                            sign_in = true;
+                        }
+                        if h.premium == Some(true) {
+                            chip(ui, None, "Premium");
+                        }
+                    }
+                    (Some(h), 2) => {
+                        ui.label(RichText::new(if h.valid { num(h.robux) } else { "—".into() }).size(12.0));
+                    }
+                    (Some(h), 3) => {
+                        ui.label(RichText::new(if h.valid { num(h.pending_robux) } else { "—".into() }).size(12.0).color(p.dim));
+                    }
+                    (Some(h), 4) => {
+                        let t = match h.limiteds {
+                            Some((0, ..)) => "0".into(),
+                            Some((n, _, v)) => format!("{} · {n}", widgets::commas(v)),
+                            None => "—".into(),
+                        };
+                        let r = ui.label(RichText::new(t).size(12.0));
+                        if let Some((_, rap, _)) = h.limiteds {
+                            r.on_hover_text(format!("RAP {}", widgets::commas(rap)));
+                        }
+                    }
+                    (Some(h), 5) => {
+                        if h.valid {
+                            chip(ui, h.email_verified, "Email");
+                            chip(ui, h.two_step, "2-step");
+                        }
+                    }
+                    (Some(_), _) => {
+                        ui.label(RichText::new(days(a.last_used_at)).size(12.0).color(p.mute));
+                    }
+                });
+            }
+        });
+    });
+    if again {
+        check_all(app, st, ui.ctx());
+    }
+    if sign_in {
+        st.start_quick(ui.ctx());
+    }
+}
+
+fn list(app: &mut App, st: &mut State, ui: &mut Ui) {
+    let p = widgets::pal(ui);
+    let active = app.active_id();
+    let heads = st.heads.data.clone().unwrap_or_default();
+    let accounts = app.accounts.clone();
+    let mut use_ = None;
+    let mut check = None;
+    let mut remove = None;
+    let mut launch = None;
+    let mut go = None;
+    let mut refresh = false;
+    widgets::divided(ui, &accounts, egui::Margin::symmetric(16, 12), |ui, _, a| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let on = active == Some(a.user_id);
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+            match heads.get(&a.user_id) {
+                Some(h) => {
+                    ui.painter().circle_filled(r.center(), 18.0, p.raise);
+                    egui::Image::new(h.clone()).corner_radius(18).paint_at(ui, r);
+                }
+                None => {
+                    ui.painter().circle_filled(r.center(), 18.0, if on { p.fg } else { p.raise });
+                    let l = a.label().chars().next().unwrap_or('?').to_uppercase().to_string();
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, l, widgets::font_semibold(13.0), if on { p.ink } else { p.fg });
                 }
             }
-            widgets::avatar(ui, head, 44.0);
+            ui.painter().circle_stroke(r.center(), 18.0, if on { Stroke::new(2.0, p.fg) } else { Stroke::new(1.0, p.line_strong) });
             ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 200.0);
+                ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(a.label()).strong().size(15.0));
-                    if !a.alias.is_empty() {
-                        muted(ui, format!("@{}", a.username));
-                    }
-                    if active {
-                        ui.label(RichText::new("ACTIVE").size(10.0).color(p.accent));
-                    }
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(medium(a.label(), 13.0));
                     if !a.valid {
-                        ui.label(RichText::new("⚠ signed out").color(Color32::from_rgb(255, 120, 100)));
+                        widgets::badge_strong(ui, "SIGNED OUT");
                     }
-                    if running > 0 {
-                        ui.label(RichText::new(format!("● {running} running")).color(Color32::from_rgb(80, 200, 120)).size(12.0));
-                    }
-                });
-                ui.horizontal(|ui| {
                     for t in &a.tags {
-                        small(ui, format!("#{t}"));
+                        widgets::badge(ui, t);
                     }
-                    small(ui, match a.last_used_at {
-                        Some(t) => format!("Last played {}", widgets::ago_ms(t)),
-                        None => "Never launched from Ruvai".into(),
-                    });
                 });
+                ui.label(RichText::new(format!("@{} · {}", a.username, a.user_id)).size(12.0).color(p.mute));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button("⋯", |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.menu_button(widgets::icon_text(ic::MORE_HORIZONTAL, 14.0).color(p.dim), |ui| {
+                    if ui.button("Launch Roblox").clicked() {
+                        launch = Some(a.user_id);
+                        ui.close();
+                    }
                     if ui.button("Edit name & tags").clicked() {
                         st.editing = Some((a.user_id, a.alias.clone(), a.tags.join(", ")));
                         ui.close();
                     }
+                    if ui.button("View profile").clicked() {
+                        go = Some(Route::Profile(a.user_id));
+                        ui.close();
+                    }
                     if ui.button("Move up").clicked() {
                         ACCOUNTS.reorder(a.user_id, -1);
-                        app.refresh_accounts();
+                        refresh = true;
                     }
                     if ui.button("Move down").clicked() {
                         ACCOUNTS.reorder(a.user_id, 1);
-                        app.refresh_accounts();
+                        refresh = true;
                     }
                     if ui.button("Refresh session").on_hover_text("Signs out every other session of this account and keeps a fresh one").clicked() {
                         let uid = a.user_id;
-                        st.refreshing.insert(uid, Task::spawn(ctx, async move {
-                            let c = ACCOUNTS.cookie_for(uid).ok_or_else(|| anyhow::anyhow!("no cookie"))?;
+                        st.busy = Some(Task::spawn(ui.ctx(), async move {
+                            let c = ACCOUNTS.cookie_for(uid).ok_or_else(|| anyhow::anyhow!("No saved session for this account."))?;
                             let fresh = auth::refresh_cookie(&c).await?;
                             ACCOUNTS.set_cookie(uid, &fresh);
-                            Ok(())
+                            Ok("Session refreshed. Other sessions of this account were signed out.".to_string())
                         }));
                         ui.close();
                     }
-                    if ui.button("View profile").clicked() {
-                        app.open(crate::app::Route::Profile(a.user_id));
-                    }
-                    ui.separator();
-                    if ui.button(RichText::new("Remove").color(Color32::from_rgb(255, 110, 110))).clicked() {
-                        st.confirm_remove = Some(a.user_id);
-                        ui.close();
-                    }
                 });
-                if ui.button("Health").clicked() {
-                    let mut r = Remote::default();
-                    r.load(ctx, api::economy::account_health(a.user_id));
-                    st.health.insert(a.user_id, r);
+                if btn(ui, Variant::Ghost, Some(ic::TRASH2), "").on_hover_text("Remove").clicked() {
+                    remove = Some((a.user_id, a.username.clone()));
                 }
-                if !active && ui.button("Make active").clicked() {
-                    app.set_active(a.user_id);
+                if btn(ui, Variant::Ghost, Some(ic::REFRESH_CW), "").on_hover_text("Check session").clicked() {
+                    check = Some((a.user_id, a.username.clone()));
                 }
-                let play = widgets::primary(ui, "▶ Open");
-                if play.hovered() {
-                    ruvai_core::warm::prime(a.user_id);
-                }
-                if play.on_hover_text("Start Roblox signed in as this account").clicked() {
-                    app.launch(LaunchRequest { user_id: a.user_id, ..Default::default() });
+                if on {
+                    ui.label(RichText::new("Active").size(12.0).color(p.dim));
+                } else if btn(ui, Variant::Ghost, None, "Use").clicked() {
+                    use_ = Some(a.user_id);
                 }
             });
         });
-        let mut close_edit = false;
-        if let Some((uid, alias, tags)) = &mut st.editing {
-            if *uid == a.user_id {
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    ui.add(egui::TextEdit::singleline(alias).desired_width(160.0));
-                    ui.label("Tags");
-                    ui.add(egui::TextEdit::singleline(tags).hint_text("main, trading").desired_width(200.0));
-                    if ui.button("Save").clicked() {
-                        let (alias, tags) = (alias.trim().to_string(), tags.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect());
-                        ACCOUNTS.update(a.user_id, |x| {
-                            x.alias = alias;
-                            x.tags = tags;
-                        });
-                        close_edit = true;
-                        app.refresh_accounts();
-                    } else if ui.button("Cancel").clicked() {
-                        close_edit = true;
-                    }
-                });
+    });
+    if let Some(id) = use_ {
+        app.set_active(id);
+    }
+    if let Some((id, name)) = check {
+        st.busy = Some(Task::spawn(ui.ctx(), async move {
+            let h = api::economy::account_health(id).await?;
+            Ok(if h.valid { format!("@{name} is signed in.") } else { format!("@{name} was signed out. Add it again.") })
+        }));
+    }
+    if let Some((id, name)) = remove {
+        app.ask(format!("Remove @{name} from Ruvai?"), move |app| {
+            ACCOUNTS.remove(id);
+            app.refresh_accounts();
+            if app.active_id() == Some(id) {
+                if let Some(first) = app.accounts.first().map(|x| x.user_id) {
+                    app.set_active(first);
+                }
             }
+        });
+    }
+    if let Some(id) = launch {
+        app.launch(LaunchRequest { user_id: id, ..Default::default() });
+    }
+    if refresh {
+        app.refresh_accounts();
+    }
+    if let Some(r) = go {
+        app.open(r);
+    }
+    // Edit name & tags.
+    let ctx = ui.ctx().clone();
+    if let Some((uid, alias, tags)) = &mut st.editing {
+        let mut done = None;
+        let open = widgets::modal(&ctx, "edit-account", "Name & tags", false, |ui| {
+            ui.label(medium("Name", 12.0));
+            widgets::input(ui, alias, "Shown instead of the username", f32::INFINITY);
+            ui.add_space(8.0);
+            ui.label(medium("Tags", 12.0));
+            widgets::input(ui, tags, "main, trading", f32::INFINITY);
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::primary(ui, "Save").clicked() {
+                    done = Some(true);
+                }
+                if widgets::ghost(ui, "Cancel").clicked() {
+                    done = Some(false);
+                }
+            });
+        });
+        if done == Some(true) {
+            let (a, t): (String, Vec<String>) = (alias.trim().to_string(), tags.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect());
+            ACCOUNTS.update(*uid, |x| {
+                x.alias = a;
+                x.tags = t;
+            });
+            app.refresh_accounts();
         }
-        if close_edit {
+        if done.is_some() || !open {
             st.editing = None;
         }
-        if st.confirm_remove == Some(a.user_id) {
-            ui.horizontal(|ui| {
-                ui.label(format!("Remove {} from Ruvai? Its session stays valid on Roblox.", a.label()));
-                if widgets::danger(ui, "Remove").clicked() {
-                    ACCOUNTS.remove(a.user_id);
-                    st.confirm_remove = None;
-                    app.refresh_accounts();
-                    if app.active_id() == Some(a.user_id) {
-                        if let Some(first) = app.accounts.first().map(|x| x.user_id) {
-                            app.set_active(first);
-                        }
-                    }
-                }
-                if ui.button("Keep").clicked() {
-                    st.confirm_remove = None;
-                }
-            });
-        }
-        if let Some(h) = st.health.get(&a.user_id) {
-            ui.separator();
-            if h.loading() {
-                widgets::loading(ui);
-            } else if let Some(e) = &h.error {
-                muted(ui, e);
-            } else if let Some(h) = &h.data {
-                health(ui, h);
-            }
-        }
-    });
-}
-
-fn health(ui: &mut Ui, h: &AccountHealth) {
-    if !h.valid {
-        ui.label(RichText::new("Signed out: add the account again to refresh it.").color(Color32::from_rgb(255, 120, 100)));
-        return;
     }
-    let yes_no = |b: Option<bool>| match b {
-        Some(true) => "✅",
-        Some(false) => "❌",
-        None => "–",
-    };
-    ui.horizontal_wrapped(|ui| {
-        ui.label(format!("💰 {}", h.robux.map(widgets::robux).unwrap_or_else(|| "–".into())));
-        if let Some(p) = h.pending_robux.filter(|p| *p > 0) {
-            small(ui, format!("(+{} pending)", widgets::commas(p)));
-        }
-        ui.label(format!("Premium {}", yes_no(h.premium)));
-        ui.label(format!("Email {} {}", yes_no(h.email_verified), h.email.clone().unwrap_or_default()));
-        ui.label(format!("2-step {}", yes_no(h.two_step)));
-        if let Some((n, rap, value)) = h.limiteds {
-            ui.label(format!("Limiteds: {n} · RAP {} · value {}", widgets::commas(rap), widgets::commas(value)));
-        }
-    });
-}
-
-fn backup_panel(app: &mut App, st: &mut State, ui: &mut Ui) {
-    section(ui, "Backup & import");
-    card(ui, |ui| {
-        let b = &mut st.backup;
-        ui.label(RichText::new("Restore a Kuro or Ruvai backup").strong());
-        small(ui, "Kuro: Settings › Backup › Export, with accounts included. Accounts in a backup are protected by the password you chose.");
-        ui.horizontal(|ui| {
-            if ui.button("Choose .kuro file…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("Kuro / Ruvai backup", &["kuro"]).pick_file() {
-                    b.info = ruvai_core::backup::inspect(&p).map_err(|e| b.message = Some(e.to_string())).ok();
-                    b.path = Some(p);
-                }
-            }
-            if let Some(info) = &b.info {
-                small(ui, format!("{} · {} · {} mod files{}", info.from, widgets::date(&info.created), info.mods, if info.has_accounts { " · has accounts" } else { "" }));
-            }
-        });
-        if let (Some(path), Some(info)) = (b.path.clone(), b.info.clone()) {
-            ui.horizontal(|ui| {
-                if info.has_accounts {
-                    ui.add(egui::TextEdit::singleline(&mut b.password).password(true).hint_text("Backup password").desired_width(200.0));
-                }
-                if widgets::primary(ui, "Restore").clicked() {
-                    let pw = (info.has_accounts && !b.password.is_empty()).then(|| b.password.clone());
-                    match ruvai_core::backup::restore(&path, pw.as_deref()) {
-                        Ok(s) => {
-                            b.message = Some(format!("Restored settings, {} accounts, {} mod files{}.", s.accounts, s.mods, if s.playtime { ", playtime history" } else { "" }));
-                            b.password.clear();
-                            app.refresh_accounts();
-                        }
-                        Err(e) => b.message = Some(e.to_string()),
-                    }
-                }
-            });
-        }
-        ui.separator();
-        ui.label(RichText::new("Make a backup").strong());
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut b.export_accounts, "Include accounts");
-            if b.export_accounts {
-                ui.add(egui::TextEdit::singleline(&mut b.export_password).password(true).hint_text("Password (6+ characters)").desired_width(200.0));
-            }
-            if ui.button("Save backup…").clicked() {
-                let name = format!("Ruvai-backup-{}.kuro", chrono::Local::now().format("%Y-%m-%d"));
-                if let Some(p) = rfd::FileDialog::new().set_file_name(&name).add_filter("Backup", &["kuro"]).save_file() {
-                    let pw = b.export_accounts.then_some(b.export_password.as_str());
-                    b.message = Some(match ruvai_core::backup::export(&p, b.export_accounts, pw) {
-                        Ok(()) => format!("Saved {}", p.display()),
-                        Err(e) => e.to_string(),
-                    });
-                }
-            }
-        });
-        if ruvai_core::backup::kuro_data_dir().is_some() && ui.button("Import settings & flags from Kuro on this computer").clicked() {
-            b.message = Some(match ruvai_core::backup::import_kuro_settings() {
-                Ok(n) => format!("Imported Kuro's settings ({n} fast flags). Accounts need a backup file."),
-                Err(e) => e.to_string(),
-            });
-        }
-        if let Some(m) = &b.message {
-            muted(ui, m);
-        }
-        let _ = Vec2::ZERO;
-    });
 }

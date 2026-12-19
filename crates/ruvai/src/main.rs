@@ -8,6 +8,12 @@
 
 mod app;
 mod background;
+mod brand;
+mod drawer;
+mod icon_codes;
+mod palette;
+mod picker;
+mod shot;
 mod pages;
 mod rt;
 mod theme;
@@ -32,11 +38,15 @@ fn main() -> eframe::Result {
             let i = i.to_rgba8();
             egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
         });
+    // Compact layouts start small; Kuro's classic sidebar needs more room.
+    let classic = ruvai_core::settings::settings().layout == "classic";
+    let (size, min) = if classic { ([1280.0, 820.0], [900.0, 600.0]) } else { ([760.0, 520.0], [640.0, 440.0]) };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Ruvai")
         .with_app_id("org.ruvai.Ruvai")
-        .with_inner_size([1280.0, 820.0])
-        .with_min_inner_size([900.0, 600.0])
+        .with_inner_size(size)
+        .with_min_inner_size(min)
+        .with_decorations(false)
         .with_visible(!hidden);
     if let Some(i) = icon {
         viewport = viewport.with_icon(std::sync::Arc::new(i));
@@ -46,7 +56,9 @@ fn main() -> eframe::Result {
         eframe::NativeOptions { viewport, ..Default::default() },
         Box::new(move |cc| {
             let mut a = app::App::new(cc);
-            if let Some(r) = start_page.as_deref().and_then(app::Route::from_name) {
+            if start_page.as_deref() == Some("onboarding") {
+                a.start_onboarding();
+            } else if let Some(r) = start_page.as_deref().and_then(app::Route::from_name) {
                 a.open(r);
             }
             if let Some(u) = uri {

@@ -5,6 +5,7 @@ use crate::app::{App, Route};
 use egui::Ui;
 
 pub mod accounts;
+pub mod activity;
 pub mod avatar;
 pub mod chat;
 pub mod communities;
@@ -15,16 +16,20 @@ pub mod friends;
 pub mod game;
 pub mod home;
 pub mod inbox;
+pub mod macros;
 pub mod market;
-pub mod mods;
 pub mod party;
 pub mod players;
 pub mod portfolio;
 pub mod profile;
+pub mod recap;
+pub mod screenshots;
 pub mod servers;
 pub mod settings;
 pub mod stats;
 pub mod tools;
+pub mod onboarding;
+pub mod tracked;
 pub mod trades;
 
 #[derive(Default)]
@@ -48,9 +53,13 @@ pub struct Pages {
     pub avatar: avatar::State,
     pub stats: stats::State,
     pub flags: flags::State,
-    pub mods: mods::State,
     pub settings: settings::State,
     pub droid: droid::State,
+    pub activity: activity::State,
+    pub macros: macros::State,
+    pub recap: recap::State,
+    pub screenshots: screenshots::State,
+    pub tracked: tracked::State,
 }
 
 impl Pages {
@@ -59,7 +68,6 @@ impl Pages {
         let keep_accounts = std::mem::take(&mut self.accounts);
         let keep_tools = std::mem::take(&mut self.tools);
         let keep_flags = std::mem::take(&mut self.flags);
-        let keep_mods = std::mem::take(&mut self.mods);
         let keep_settings = std::mem::take(&mut self.settings);
         let keep_droid = std::mem::take(&mut self.droid);
         let keep_discover = std::mem::take(&mut self.discover);
@@ -67,7 +75,6 @@ impl Pages {
         self.accounts = keep_accounts;
         self.tools = keep_tools;
         self.flags = keep_flags;
-        self.mods = keep_mods;
         self.settings = keep_settings;
         self.droid = keep_droid;
         self.discover = keep_discover;
@@ -104,7 +111,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         Route::Avatar => page!(app, ui, avatar, avatar),
         Route::Stats => page!(app, ui, stats, stats),
         Route::Flags => page!(app, ui, flags, flags),
-        Route::Mods => page!(app, ui, mods, mods),
+        Route::Recap => page!(app, ui, recap, recap),
+        Route::Screenshots => page!(app, ui, screenshots, screenshots),
+        Route::Activity => page!(app, ui, activity, activity),
+        Route::Tracked => page!(app, ui, tracked, tracked),
+        Route::Macros => page!(app, ui, macros, macros),
         Route::Settings => page!(app, ui, settings, settings),
         Route::Droid => page!(app, ui, droid, droid),
     }

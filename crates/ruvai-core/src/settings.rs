@@ -58,6 +58,11 @@ pub struct Settings {
     pub sober_use_opengl: bool,
     /// UI scale (1.0 = 100%).
     pub ui_scale: f32,
+    /// Window layout: "rail" (icons + hubs), "rail-labels" (same, with
+    /// labels) or "classic" (Kuro's full sidebar).
+    pub layout: String,
+    /// Compact layouts: the account bar along the bottom for picking alts.
+    pub account_bar: bool,
 }
 
 impl Default for Settings {
@@ -100,6 +105,8 @@ impl Default for Settings {
             sober_private_bus: true,
             sober_use_opengl: false,
             ui_scale: 1.0,
+            layout: "rail".into(),
+            account_bar: true,
         }
     }
 }
@@ -285,6 +292,10 @@ pub struct AppState {
     pub friend_notes: BTreeMap<String, String>,
     /// Named game collections.
     pub collections: Vec<Collection>,
+    /// Tags on friends, by user id (alongside `friend_notes`).
+    pub friend_tags: BTreeMap<String, Vec<String>>,
+    /// Private notes about games, by universe id.
+    pub game_notes: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

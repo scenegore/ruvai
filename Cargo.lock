@@ -3853,6 +3853,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "futures",
  "image",
  "open",
  "parking_lot 0.13.0",
