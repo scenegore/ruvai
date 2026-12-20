@@ -18,17 +18,28 @@ A Roblox launcher written in Rust, based on [Kuro](https://github.com/scenegore/
 
 On Linux, Ruvai keeps its own copy of Roblox's Android app (`Roblox/<version>/` in Ruvai's data folder). It downloads x86-64 builds from the APKPure mirror, checks for updates at start and every 6 hours, and installs them in the background (Settings › Roblox › "Update Roblox automatically"). Nothing is installed unless it passes APK Signature Scheme v2 verification against Roblox's pinned signing key, so the mirror can't substitute or modify the app. You can also install an APK or XAPK from a file, and roll back to the previous version.
 
+## Install (Linux)
+
+Download `ruvai.flatpak` from the [latest release](https://github.com/scenegore/ruvai/releases/latest), then:
+
+```sh
+flatpak install --user ruvai.flatpak
+flatpak run org.ruvai.Ruvai
+```
+
+It needs the Freedesktop 26.08 runtime (`flatpak install flathub org.freedesktop.Platform//26.08` if Flatpak doesn't fetch it). Ruvai downloads Roblox itself on first start.
+
 ## Build
 
 ```sh
-cargo build --release -p ruvai
+cargo build --release -p ruvai -p ruvai-droid
 ./target/release/ruvai
 ```
 
-Flatpak (Linux):
+Flatpak:
 
 ```sh
-flatpak-builder --user --install --force-clean build-dir packaging/flatpak/org.ruvai.Ruvai.yml
+flatpak run org.flatpak.Builder --user --install --force-clean build-dir packaging/flatpak/org.ruvai.Ruvai.yml
 flatpak run org.ruvai.Ruvai
 ```
 
@@ -43,7 +54,7 @@ Options:
 
 - `crates/ruvai-core`: accounts (AES-256-GCM, key in the system key store), Roblox web APIs, engines (Windows/macOS player, Ruvai Droid with the Roblox APK manager and signature check), launching, activity tracking from logs, warm start, playtime, backups
 - `crates/ruvai`: the egui desktop app
-- `crates/ruvai-droid`: research runtime (APK/ELF inspection)
+- `crates/ruvai-droid`: Ruvai Droid, the runtime that runs Roblox's Android app on x86-64 Linux (ELF loader, bionic and JNI in Rust, Vulkan on X11, input, sound, gamepads)
 
 ## License
 
