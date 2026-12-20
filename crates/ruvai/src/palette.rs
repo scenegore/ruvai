@@ -32,7 +32,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("/tools", "Alt tools", "multi launch window grid anti afk"),
     ("/macros", "Macros", ""),
     ("/flags", "Mods & flags", "fastflags fps cursor font generator import"),
-    ("/settings", "Settings", "theme backup startup discord notifications engine sober"),
+    ("/settings", "Settings", "theme backup startup discord notifications engine roblox version update apk"),
     ("/droid", "Native runtime (research)", "android apk droid"),
 ];
 
@@ -327,7 +327,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         ui.painter().text(egui::pos2(right, r.center().y), Align2::RIGHT_CENTER, ic::CORNER_DOWN_LEFT, font_icon(12.0), p.mute);
                         right -= 24.0;
                     }
-                    let clip = ui.painter().with_clip_rect(Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(right, r.bottom())));
+                    let clip = crate::widgets::trunc(ui.painter(), Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(right, r.bottom())));
                     clip.text(egui::pos2(tx, r.center().y), Align2::LEFT_CENTER, &c.label, font(13.0), p.fg);
                     if resp.clicked() {
                         chosen = Some((i, false));

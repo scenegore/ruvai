@@ -16,14 +16,14 @@ pub fn show(_app: &mut App, st: &mut State, ui: &mut Ui) {
     card(ui, |ui| {
         ui.label(RichText::new(if p.can_run_games { "Can run games" } else { "Can't run games yet" }).strong());
         muted(ui, &p.summary);
-        small(ui, "This is the start of Ruvai's own Android runtime, so one day Linux won't need Sober. Running the Roblox app needs an ELF loader, a bionic libc shim, a JNI environment, graphics, input and audio. Roblox's integrity checks may block it entirely. Until then Sober runs games on Linux.");
+        small(ui, "Ruvai's own Android runtime runs the Roblox app (Ruvai's verified copy, kept up to date in Settings › Roblox) with an ELF loader, a bionic libc shim and a JNI environment, with Vulkan graphics, sound, keyboard, mouse and gamepad.");
         ui.label(format!("x86_64 host: {}", if p.host_arch_ok { "yes" } else { "no" }));
         ui.label(format!("Vulkan loader: {}", if p.vulkan_loader { "found" } else { "missing" }));
         ui.label(format!("Done: {}", p.steps_done.join(", ")));
         ui.label(format!("Missing: {}", p.steps_missing.join(", ")));
     });
     section(ui, "Inspect the Roblox APK");
-    let apk = ruvai_core::engine::sober::find_apk(&ruvai_core::engine::sober::profile_home(None));
+    let apk = ruvai_core::engine::roblox_apk::installed().map(|i| i.apk());
     ui.horizontal(|ui| {
         match &apk {
             Some(path) => {
@@ -33,7 +33,7 @@ pub fn show(_app: &mut App, st: &mut State, ui: &mut Ui) {
                     st.report.load(&ctx, async move { tokio::task::spawn_blocking(move || ruvai_droid::inspect_apk(&path).map_err(anyhow::Error::msg)).await? });
                 }
             }
-            None => muted(ui, "Sober's copy of the Roblox APK wasn't found. Launch Roblox through Sober once first."),
+            None => muted(ui, "Roblox isn't downloaded yet. Get it in Settings › Roblox, or launch a game."),
         }
     });
     if st.report.loading() {

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 pub fn start(ctx: &egui::Context) {
     ruvai_core::warm::start();
+    ruvai_core::engine::roblox_apk::start_auto_update();
     let c = ctx.clone();
     rt::spawn(async move { account_watch(c).await });
     let c = ctx.clone();

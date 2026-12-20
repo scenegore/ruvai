@@ -115,10 +115,13 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                                     }
                                 }
                                 let x = ar.right() + 12.0;
-                                let t = ui.painter().text(egui::pos2(r.right() - 12.0, r.center().y - 9.0), egui::Align2::RIGHT_CENTER, time(&c.updated_at), widgets::font(10.0), p.mute);
+                                // No preview (or unread badge): the name sits in the middle.
+                                let one_line = c.preview.trim().is_empty() && c.unread == 0;
+                                let ty = if one_line { r.center().y } else { r.center().y - 9.0 };
+                                let t = ui.painter().text(egui::pos2(r.right() - 12.0, ty), egui::Align2::RIGHT_CENTER, time(&c.updated_at), widgets::font(10.0), p.mute);
                                 let title_font = if c.unread > 0 { widgets::font_semibold(13.0) } else { widgets::font_medium(13.0) };
-                                ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(t.left() - 8.0, r.bottom()))).text(
-                                    egui::pos2(x, r.center().y - 9.0),
+                                crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(r.min, egui::pos2(t.left() - 8.0, r.bottom()))).text(
+                                    egui::pos2(x, ty),
                                     egui::Align2::LEFT_CENTER,
                                     &c.title,
                                     title_font,
@@ -132,7 +135,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                                     ui.painter().galley(br.center() - g.size() / 2.0, g, p.ink);
                                     right = br.left() - 6.0;
                                 }
-                                ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(right, r.bottom()))).text(
+                                crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(r.min, egui::pos2(right, r.bottom()))).text(
                                     egui::pos2(x, r.center().y + 9.0),
                                     egui::Align2::LEFT_CENTER,
                                     &c.preview,
@@ -181,9 +184,17 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                             let layout = if m.mine { egui::Layout::right_to_left(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
                             ui.with_layout(layout, |ui| {
                                 let (fill, stroke, fg, sub) = if m.mine { (p.fg, Stroke::NONE, p.ink, p.ink.gamma_multiply(0.6)) } else { (p.raise, Stroke::new(1.0, p.line_strong), p.fg, p.mute) };
+                                // As wide as the text needs (up to 70%), not always 70%.
+                                let width_of = |t: &str, size: f32| ui.painter().layout_no_wrap(t.to_string(), widgets::font(size), fg).size().x;
+                                let mut need = width_of(&m.content, 13.0).max(width_of(&time(&m.created_at), 10.0));
+                                if open.is_group && !m.mine {
+                                    need = need.max(width_of(&m.sender_name, 11.0));
+                                }
+                                let bw = (need + 1.0).min(max_w).ceil();
                                 egui::Frame::new().fill(fill).stroke(stroke).corner_radius(16).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-                                    ui.set_max_width(max_w);
-                                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                    ui.set_width(bw);
+                                    ui.vertical(|ui| {
+                                        ui.set_width(bw);
                                         ui.spacing_mut().item_spacing.y = 2.0;
                                         if open.is_group && !m.mine {
                                             ui.label(RichText::new(&m.sender_name).size(11.0).color(p.mute));

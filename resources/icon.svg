@@ -1,6 +1,32 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">
-  <rect width="64" height="64" rx="14" fill="#000"/>
-  <!-- Ruvai mark: a diamond outline with a smaller solid diamond inside. -->
-  <path d="M32 13.2 L50.8 32 L32 50.8 L13.2 32 Z" fill="none" stroke="#fff" stroke-width="3.4" stroke-linejoin="miter"/>
-  <path d="M32 24.8 L39.2 32 L32 39.2 L24.8 32 Z" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <!-- Ruvai: the diamond mark (an outline with a solid diamond inside) on a
+       dark tile, with a soft light from above. Same shape as brand.rs. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26262c"/>
+      <stop offset="1" stop-color="#050507"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d4d4dc"/>
+    </linearGradient>
+  </defs>
+  <!-- Tile, inset like GNOME's app icons, with a drop shadow under it. -->
+  <rect x="10" y="13" width="108" height="108" rx="24" fill="#000" opacity="0.28"/>
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#tile)"/>
+  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="23.25" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
+  <circle cx="64" cy="64" r="44" fill="url(#glow)"/>
+  <!-- The mark. -->
+  <path d="M64 30 L98 64 L64 98 L30 64 Z" fill="none" stroke="url(#mark)" stroke-width="6.5" stroke-linejoin="miter"/>
+  <path d="M64 51 L77 64 L64 77 L51 64 Z" fill="url(#mark)"/>
 </svg>

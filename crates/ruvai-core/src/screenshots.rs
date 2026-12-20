@@ -12,20 +12,11 @@ pub struct Shot {
     pub place_id: Option<u64>,
 }
 
-/// Folders Roblox (or Sober) saves screenshots to, existing ones only.
+/// Folders Roblox saves screenshots to, existing ones only.
 pub fn dirs() -> Vec<PathBuf> {
     let home = crate::paths::host_home();
     let pictures = std::env::var("XDG_PICTURES_DIR").map(PathBuf::from).unwrap_or_else(|_| home.join("Pictures"));
-    let mut c = vec![pictures.join("Roblox"), crate::paths::screenshots()];
-    let sober = home.join(".var/app/org.vinegarhq.Sober");
-    c.push(sober.join("data/sober/appData/Screenshots"));
-    c.push(sober.join("Pictures/Roblox"));
-    if let Ok(rd) = std::fs::read_dir(crate::paths::sober_profiles()) {
-        for e in rd.flatten() {
-            c.push(e.path().join("Pictures/Roblox"));
-            c.push(e.path().join(".var/app/org.vinegarhq.Sober/data/sober/appData/Screenshots"));
-        }
-    }
+    let c = vec![pictures.join("Roblox"), crate::paths::screenshots()];
     c.into_iter().filter(|d| d.is_dir()).collect()
 }
 

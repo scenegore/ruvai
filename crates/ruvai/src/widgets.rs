@@ -44,8 +44,13 @@ pub fn icon_text(icon: &str, size: f32) -> RichText {
 }
 
 /// Paint an icon centred in `rect`.
+/// Paint an icon centred on its visible shape (not its text line), so
+/// lopsided glyphs like the pin sit in the middle of their button.
 pub fn paint_icon(ui: &Ui, rect: Rect, icon: &str, size: f32, color: Color32) {
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, font_icon(size), color);
+    let g = ui.painter().layout_no_wrap(icon.to_string(), font_icon(size), color);
+    let b = g.mesh_bounds;
+    let pos = if b.is_positive() { rect.center() - b.center().to_vec2() } else { rect.center() - g.size() / 2.0 };
+    ui.painter().galley(pos, g, color);
 }
 
 pub fn icon(ui: &mut Ui, icon: &str, size: f32, color: Color32) -> egui::Response {
@@ -191,7 +196,7 @@ pub fn btn_ex(ui: &mut Ui, v: Variant, icon: Option<&str>, text: &str, enabled: 
     if ui.is_rect_visible(rect) {
         let hov = enabled && resp.hovered();
         let (fill, stroke, color) = match v {
-            Variant::Primary => (if hov { p.fg.gamma_multiply(0.85) } else { p.fg }, None, p.ink),
+            Variant::Primary => (if hov { p.hi.gamma_multiply(0.85) } else { p.hi }, None, p.hi_fg),
             Variant::Secondary => (if hov { p.hover } else { p.raise }, Some(p.line_strong), p.fg),
             Variant::Ghost => (if hov { p.hover } else { Color32::TRANSPARENT }, None, if hov { p.fg } else { p.dim }),
             Variant::Danger => (if hov { p.hover } else { p.raise }, Some(theme::BAD.gamma_multiply(0.6)), theme::BAD),
@@ -199,7 +204,7 @@ pub fn btn_ex(ui: &mut Ui, v: Variant, icon: Option<&str>, text: &str, enabled: 
         let a = if enabled { 1.0 } else { 0.4 };
         let painter = ui.painter();
         if v == Variant::Primary && enabled {
-            painter.add(egui::Shadow { offset: [0, 2], blur: 14, spread: 0, color: p.fg.gamma_multiply(0.18) }.as_shape(rect, 8));
+            painter.add(egui::Shadow { offset: [0, 0], blur: 14, spread: 1, color: p.fg.gamma_multiply(0.18) }.as_shape(rect, 8));
         }
         painter.rect(rect, 8, fill.gamma_multiply(a), stroke.map(|c| Stroke::new(1.0, c.gamma_multiply(a))).unwrap_or(Stroke::NONE), StrokeKind::Inside);
         let mut x = rect.left() + pad;
@@ -256,10 +261,10 @@ pub fn play_button(ui: &mut Ui, size: f32) -> egui::Response {
 
 fn paint_play(ui: &Ui, rect: Rect, p: &Palette, hov: bool) {
     let c = rect.center();
-    ui.painter().circle_filled(c, rect.width() / 2.0, if hov { p.fg.gamma_multiply(0.85) } else { p.fg });
+    ui.painter().circle_filled(c, rect.width() / 2.0 + if hov { 1.5 } else { 0.0 }, p.hi);
     let s = rect.width() * 0.2;
     let pts = vec![egui::pos2(c.x - s * 0.7, c.y - s), egui::pos2(c.x - s * 0.7, c.y + s), egui::pos2(c.x + s, c.y)];
-    ui.painter().add(egui::Shape::convex_polygon(pts, p.ink, Stroke::NONE));
+    ui.painter().add(egui::Shape::convex_polygon(pts, p.hi_fg, Stroke::NONE));
 }
 
 /// Kuro's switch: 36×20, fg when on.
@@ -270,11 +275,19 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
-    let (fill, stroke) = if *on { (p.fg, p.fg) } else { (p.raise, p.line_strong) };
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.22);
+    // Springy: overshoots a little, and the knob stretches while moving.
+    let spring = if *on { t + (t * std::f32::consts::PI).sin() * 0.12 } else { t - (t * std::f32::consts::PI).sin() * 0.12 };
+    let fill = p.raise.lerp_to_gamma(p.hi, t);
+    let stroke = p.line_strong.lerp_to_gamma(p.hi, t);
+    if t > 0.0 && t < 1.0 {
+        ui.painter().add(egui::Shadow { offset: [0, 0], blur: 10, spread: 0, color: p.hi.gamma_multiply(0.4 * t) }.as_shape(rect, 10));
+    }
     ui.painter().rect(rect, 10, fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
-    let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, t);
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 7.0, if *on { p.ink } else { p.mute });
+    let x = egui::lerp(rect.left() + 9.0..=rect.right() - 9.0, spring.clamp(-0.05, 1.05));
+    let stretch = (t * std::f32::consts::PI).sin() * 4.0;
+    let knob = Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::new(14.0 + stretch, 14.0));
+    ui.painter().rect_filled(knob, 7, p.mute.lerp_to_gamma(p.hi_fg, t));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -301,32 +314,60 @@ pub fn toggle_row(ui: &mut Ui, label: &str, desc: &str, on: &mut bool) -> bool {
 
 /// Underlined tabs (Kuro's HubTabs). Returns the clicked index.
 pub fn tabs(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    tabs_ex(ui, labels, selected).0
+}
+
+/// Tabs with a sliding underline. Also returns each tab's rect (for menus).
+pub fn tabs_ex(ui: &mut Ui, labels: &[&str], selected: usize) -> (Option<usize>, Vec<Rect>) {
     let p = pal(ui);
     let mut out = None;
+    let mut rects = vec![];
     let top = ui.cursor().top();
     let left = ui.cursor().left();
     let full = ui.available_width();
+    let id = ui.scope_id().with("tabs-underline");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (i, l) in labels.iter().enumerate() {
             let on = i == selected;
             let f = if on { font_medium(13.0) } else { font(13.0) };
-            let g = ui.painter().layout_no_wrap(l.to_string(), f, Color32::PLACEHOLDER);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 30.0), Sense::click());
-            let color = if on || resp.hovered() { p.fg } else { p.mute };
-            ui.painter().galley(egui::pos2(rect.left() + 12.0, rect.top() + 4.0), g, color);
-            if on {
-                ui.painter().rect_filled(Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 2.0), rect.right_bottom()), 0.0, p.fg);
+            // A trailing ▾ is drawn as a chevron icon (the text font lacks it).
+            let (text, menu) = match l.strip_suffix(" \u{25BE}") {
+                Some(t) => (t, true),
+                None => (*l, false),
+            };
+            let g = ui.painter().layout_no_wrap(text.to_string(), f, Color32::PLACEHOLDER);
+            let extra = if menu { 16.0 } else { 0.0 };
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 24.0 + extra, 30.0), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+            let color = if on { p.fg } else { p.mute.lerp_to_gamma(p.fg, hov) };
+            let gw = g.size().x;
+            ui.painter().galley(egui::pos2(rect.left() + 12.0, rect.top() + 4.0 - hov), g, color);
+            if menu {
+                paint_icon(ui, Rect::from_center_size(egui::pos2(rect.left() + 12.0 + gw + 10.0, rect.top() + 12.0 - hov + hov * 2.0), Vec2::splat(12.0)), ic::CHEVRON_DOWN, 12.0, color);
             }
+            rects.push(rect);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 out = Some(i);
             }
         }
     });
     let y = top + 30.0;
-    ui.painter().hline(left..=left + full, y - 0.5, Stroke::new(1.0, p.line));
+    // Over Home's art the full-width baseline reads as a black line; skip it there.
+    if !ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("tabs-no-baseline"))).unwrap_or(false) {
+        ui.painter().hline(left..=left + full, y - 0.5, Stroke::new(1.0, p.line));
+    }
+    // The underline slides (with a little overshoot) to the selected tab.
+    if let Some(r) = rects.get(selected) {
+        let t = 0.28;
+        let x0 = ui.ctx().animate_value_with_time(id.with(0), r.left() - left, t) + left;
+        let x1 = ui.ctx().animate_value_with_time(id.with(1), r.right() - left, t * 1.25) + left;
+        let bar = Rect::from_min_max(egui::pos2(x0.min(x1), y - 2.5), egui::pos2(x1.max(x0), y));
+        ui.painter().add(egui::Shadow { offset: [0, 0], blur: 10, spread: 0, color: p.hi.gamma_multiply(0.7) }.as_shape(bar, 2));
+        ui.painter().rect_filled(bar, 2, p.hi);
+    }
     ui.add_space(14.0);
-    out
+    (out, rects)
 }
 
 /// Pill segmented control (filters). Returns true when the selection changed.
@@ -888,17 +929,18 @@ pub fn pill(ui: &mut Ui, label: &str, count: Option<usize>, on: bool) -> egui::R
     let extra = cg.as_ref().map(|c| c.size().x + 5.0).unwrap_or(0.0);
     let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + extra + 24.0, 28.0), Sense::click());
     let hov = resp.hovered();
+    let h = ui.ctx().animate_bool_with_time(resp.id, hov, 0.12);
     if on {
-        ui.painter().rect_filled(r, 14, p.fg);
+        ui.painter().rect_filled(r, 14, p.hi);
     } else {
-        ui.painter().rect_stroke(r, 14, Stroke::new(1.0, p.line), StrokeKind::Inside);
+        ui.painter().rect(r, 14, p.raise.gamma_multiply(h), Stroke::new(1.0, p.line.lerp_to_gamma(p.hi, h * 0.6)), StrokeKind::Inside);
     }
-    let c = if on { p.ink } else if hov { p.fg } else { p.dim };
+    let c = if on { p.hi_fg } else if hov { p.fg } else { p.dim };
     let y = r.center().y - g.size().y / 2.0;
     let gx = g.size().x;
     ui.painter().galley(egui::pos2(r.left() + 12.0, y), g, c);
     if let Some(cg) = cg {
-        ui.painter().galley(egui::pos2(r.left() + 12.0 + gx + 5.0, y), cg, if on { p.ink.gamma_multiply(0.6) } else { p.mute });
+        ui.painter().galley(egui::pos2(r.left() + 12.0 + gx + 5.0, y), cg, if on { p.hi_fg.gamma_multiply(0.7) } else { p.mute });
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -965,17 +1007,20 @@ pub fn tab_button(ui: &mut Ui, label: &str, count: Option<usize>, on: bool) -> e
     let p = pal(ui);
     let f = if on { font_medium(13.0) } else { font(13.0) };
     let mut job = egui::text::LayoutJob::default();
-    let c = if on { p.ink } else { Color32::PLACEHOLDER };
+    let c = if on { p.hi_fg } else { Color32::PLACEHOLDER };
     job.append(label, 0.0, egui::TextFormat { font_id: f, color: c, ..Default::default() });
     if let Some(n) = count {
-        job.append(&format!(" · {n}"), 0.0, egui::TextFormat { font_id: font(13.0), color: if on { p.ink.gamma_multiply(0.6) } else { p.mute }, ..Default::default() });
+        job.append(&format!(" · {n}"), 0.0, egui::TextFormat { font_id: font(13.0), color: if on { p.hi_fg.gamma_multiply(0.7) } else { p.mute }, ..Default::default() });
     }
     let g = ui.painter().layout_job(job);
     let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 32.0), Sense::click());
-    if on {
-        ui.painter().rect_filled(r, 6, p.fg);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(r, 6, p.hover);
+    let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let sel = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.18);
+    if sel > 0.0 {
+        ui.painter().rect_filled(Rect::from_center_size(r.center(), r.size() * (0.85 + 0.15 * sel)), 8, p.hi.gamma_multiply(sel));
+    }
+    if !on && h > 0.0 {
+        ui.painter().rect_filled(r, 8, p.hover.gamma_multiply(h));
     }
     ui.painter().galley(r.center() - g.size() / 2.0, g, if resp.hovered() { p.fg } else { p.dim });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1031,4 +1076,36 @@ pub fn avatar_presence(ui: &mut Ui, url: Option<&str>, size: f32, presence: Opti
         ui.painter().circle_filled(c, size * 0.15, fill);
     }
     r
+}
+
+/// A painter clipped to `rect` whose `text` ends in "…" at the clip edge,
+/// instead of cutting a letter in half. Everything else is the painter's.
+pub struct Trunc(egui::Painter);
+
+pub fn trunc(painter: &egui::Painter, rect: Rect) -> Trunc {
+    Trunc(painter.with_clip_rect(rect))
+}
+
+impl std::ops::Deref for Trunc {
+    type Target = egui::Painter;
+    fn deref(&self) -> &egui::Painter {
+        &self.0
+    }
+}
+
+impl Trunc {
+    pub fn text(&self, pos: egui::Pos2, anchor: Align2, text: impl ToString, font: egui::FontId, color: Color32) -> Rect {
+        let clip = self.0.clip_rect();
+        let room = match anchor.x() {
+            egui::Align::Min => clip.right() - pos.x,
+            egui::Align::Max => pos.x - clip.left(),
+            egui::Align::Center => 2.0 * (pos.x - clip.left()).min(clip.right() - pos.x),
+        };
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+        let galley = self.0.layout_job(job);
+        let rect = anchor.anchor_size(pos, galley.size());
+        self.0.galley(rect.min, galley, color);
+        rect
+    }
 }

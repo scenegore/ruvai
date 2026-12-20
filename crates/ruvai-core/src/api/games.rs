@@ -131,6 +131,33 @@ pub async fn game_cards(universe_ids: &[u64]) -> Result<Vec<GameCard>> {
     Ok(with_icons(universe_ids.iter().filter_map(|id| by_id.remove(id)).collect()).await)
 }
 
+/// Just the live numbers (players, likes) for many games: two light
+/// requests per 50 games, no icons. Cards carry only those fields.
+pub async fn game_counts(universe_ids: &[u64]) -> Result<Vec<GameCard>> {
+    let mut by_id: HashMap<u64, GameCard> = HashMap::new();
+    for g in universe_ids.chunks(50) {
+        let csv = ids_csv(g);
+        let (info, votes) = tokio::join!(
+            http::get::<Value>(format!("https://games.roblox.com/v1/games?universeIds={csv}"), None),
+            http::get::<Value>(format!("https://games.roblox.com/v1/games/votes?universeIds={csv}"), None),
+        );
+        for x in info.iter().flat_map(|v| arr(&v["data"])) {
+            let id = u(&x["id"]);
+            by_id.entry(id).or_insert_with(|| GameCard { universe_id: id, ..Default::default() }).player_count = opt_u(&x["playing"]);
+        }
+        for x in votes.iter().flat_map(|v| arr(&v["data"])) {
+            let id = u(&x["id"]);
+            let c = by_id.entry(id).or_insert_with(|| GameCard { universe_id: id, ..Default::default() });
+            c.up_votes = opt_u(&x["upVotes"]);
+            c.down_votes = opt_u(&x["downVotes"]);
+        }
+    }
+    if by_id.is_empty() && !universe_ids.is_empty() {
+        anyhow::bail!("couldn't get game counts");
+    }
+    Ok(by_id.into_values().collect())
+}
+
 static GENRES: LazyLock<Mutex<HashMap<u64, Option<String>>>> = LazyLock::new(Default::default);
 
 async fn fill_genres(cards: &mut [GameCard]) {
@@ -626,4 +653,45 @@ pub async fn friends_popular() -> Result<Vec<(GameCard, crate::insights::Popular
     let ids: Vec<u64> = ranked.iter().map(|r| r.universe_id).collect();
     let cards = game_cards(&ids).await?;
     Ok(ranked.into_iter().filter_map(|r| cards.iter().find(|c| c.universe_id == r.universe_id).cloned().map(|c| (c, r))).collect())
+}
+
+static BANNERS: LazyLock<Mutex<HashMap<u64, Option<String>>>> = LazyLock::new(Default::default);
+
+/// Each game's first wide (16:9) thumbnail, 768×432. Cached; games without
+/// one map to None so they aren't asked for again.
+pub async fn banners(universe_ids: &[u64]) -> HashMap<u64, String> {
+    let mut out = HashMap::new();
+    let mut missing = vec![];
+    {
+        let cache = BANNERS.lock();
+        for id in universe_ids {
+            match cache.get(id) {
+                Some(Some(u)) => {
+                    out.insert(*id, u.clone());
+                }
+                Some(None) => {}
+                None => missing.push(*id),
+            }
+        }
+    }
+    for chunk in missing.chunks(50) {
+        let url = format!(
+            "https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={}&countPerUniverse=1&defaults=true&size=768x432&format=Webp&isCircular=false",
+            ids_csv(chunk)
+        );
+        let Ok(v) = http::get::<Value>(url, None).await else { continue };
+        let mut cache = BANNERS.lock();
+        for id in chunk {
+            cache.insert(*id, None);
+        }
+        for g in arr(&v["data"]) {
+            let id = u(&g["universeId"]);
+            let img = arr(&g["thumbnails"]).first().and_then(|t| t["imageUrl"].as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            if let Some(img) = img {
+                cache.insert(id, Some(img.clone()));
+                out.insert(id, img);
+            }
+        }
+    }
+    out
 }

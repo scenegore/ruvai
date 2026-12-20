@@ -127,10 +127,10 @@ fn engine_files() -> Vec<PathBuf> {
             collect_big(&dir, &mut out, 0);
             out
         }
-        EngineKind::Sober | EngineKind::Droid => {
-            let base = engine::sober::data_dir(&paths::host_home()).join("packages");
+        EngineKind::Droid => {
+            let Some(i) = engine::roblox_apk::installed() else { return vec![] };
             let mut out = vec![];
-            collect_big(&base, &mut out, 0);
+            collect_big(&i.dir(), &mut out, 0);
             out
         }
     }

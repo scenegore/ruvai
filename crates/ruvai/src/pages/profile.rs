@@ -317,7 +317,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui, user_id: u64) {
                         if let Some(i) = &g.icon {
                             egui::Image::new(i.clone()).corner_radius(4).paint_at(ui, ir);
                         }
-                        let clip = ui.painter().with_clip_rect(r.shrink(8.0));
+                        let clip = crate::widgets::trunc(ui.painter(), r.shrink(8.0));
                         clip.text(egui::pos2(ir.right() + 12.0, r.center().y - 8.0), egui::Align2::LEFT_CENTER, &g.name, widgets::font_medium(12.0), pal.fg);
                         clip.text(egui::pos2(ir.right() + 12.0, r.center().y + 8.0), egui::Align2::LEFT_CENTER, &g.role, widgets::font(11.0), pal.mute);
                         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -401,7 +401,7 @@ fn friends_tab(st: &mut State, ui: &mut Ui, go: &mut Option<Route>, count: u64) 
                 let dc = ar.right_bottom() - Vec2::splat(4.0);
                 ui.painter().circle_filled(dc, 6.0, pal.panel);
                 ui.painter().circle_filled(dc, 4.0, presence_dot(f.info.presence, &pal));
-                let clip = ui.painter().with_clip_rect(r.shrink(8.0));
+                let clip = crate::widgets::trunc(ui.painter(), r.shrink(8.0));
                 clip.text(egui::pos2(ar.right() + 10.0, r.center().y - 7.0), egui::Align2::LEFT_CENTER, &f.display_name, widgets::font_medium(12.0), pal.fg);
                 let mut sub = if f.mutual { "Mutual · ".to_string() } else { String::new() };
                 sub += &if f.info.presence == Presence::InGame && !f.info.last_location.is_empty() { f.info.last_location.clone() } else { format!("@{}", f.username) };

@@ -91,7 +91,7 @@ pub fn place_launcher_url(t: &Target, tracker: &str) -> String {
     format!("{base}?request=RequestGame&browserTrackerId={tracker}&placeId={}&isPlayTogetherGame=false{attempt}", t.place_id)
 }
 
-/// The URI the Roblox player (and Sober) accept to sign in and join.
+/// The URI the Roblox player accepts to sign in and join.
 pub fn player_uri(ticket: &str, target: Option<&Target>, channel: &str) -> String {
     let tracker = browser_tracker_id();
     let now = chrono::Utc::now().timestamp_millis();

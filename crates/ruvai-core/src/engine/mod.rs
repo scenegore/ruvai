@@ -2,16 +2,22 @@
 //!
 //! * `WindowsPlayer` / `MacPlayer`: the official Roblox player, installed and
 //!   launched by Ruvai (like Kuro).
-//! * `Sober`: Linux, the Android build of Roblox through Sober.
-//! * `Droid`: Ruvai's own Android runtime (ruvai-droid). Experimental and
-//!   not able to run games yet; selectable only so it can be tested.
+//! * `Droid`: Linux, Roblox's Android app run by Ruvai's own runtime
+//!   (ruvai-droid). Ruvai keeps the app up to date itself ([`roblox_apk`]).
 //!
 //! Adding an engine = a new variant here plus `prepare` and `spawn` arms.
 
+pub mod apksig;
+pub mod colorfont;
+pub mod emoji;
+pub mod icon_cache;
+pub mod roblox_apk;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod droid;
 pub mod modgen;
 pub mod mods;
 pub mod player;
-pub mod sober;
+pub mod sky;
 #[cfg(windows)]
 pub mod win32;
 
@@ -66,7 +72,6 @@ pub fn no_progress() -> ProgressFn {
 pub enum EngineKind {
     WindowsPlayer,
     MacPlayer,
-    Sober,
     Droid,
 }
 
@@ -75,7 +80,6 @@ impl EngineKind {
         match self {
             Self::WindowsPlayer => "windows-player",
             Self::MacPlayer => "mac-player",
-            Self::Sober => "sober",
             Self::Droid => "droid",
         }
     }
@@ -84,8 +88,7 @@ impl EngineKind {
         match self {
             Self::WindowsPlayer => "Roblox Player (Windows)",
             Self::MacPlayer => "Roblox Player (macOS)",
-            Self::Sober => "Sober (Android build)",
-            Self::Droid => "Ruvai Droid (experimental)",
+            Self::Droid => "Ruvai Droid (Android build)",
         }
     }
 
@@ -95,7 +98,7 @@ impl EngineKind {
         } else if cfg!(target_os = "macos") {
             Self::MacPlayer
         } else {
-            Self::Sober
+            Self::Droid
         }
     }
 
@@ -106,7 +109,7 @@ impl EngineKind {
         } else if cfg!(target_os = "macos") {
             vec![Self::MacPlayer]
         } else {
-            vec![Self::Sober, Self::Droid]
+            vec![Self::Droid]
         }
     }
 
@@ -118,9 +121,9 @@ impl EngineKind {
         Self::from_id(&crate::settings::settings().engine)
     }
 
-    /// One shared install (player) vs. one profile per account (Sober).
+    /// One shared install (player) vs. one profile per account (Droid).
     pub fn per_account_profiles(self) -> bool {
-        matches!(self, Self::Sober)
+        matches!(self, Self::Droid)
     }
 }
 
@@ -136,15 +139,14 @@ pub struct Spawned {
 pub enum LogKind {
     /// Windows / macOS player logs (*_Player_*.log).
     Player,
-    /// Sober logs (YYYY-MM-DD_hh-mm-ss.log).
-    Sober,
+    /// Ruvai Droid: the Android client's own logs, named like the player's.
+    Droid,
 }
 
 impl LogKind {
     pub fn matches(self, name: &str) -> bool {
         match self {
-            Self::Player => name.contains("_Player_") && !name.to_ascii_lowercase().contains("crashhandler") && name.ends_with(".log"),
-            Self::Sober => sober::is_log_file(name),
+            Self::Player | Self::Droid => name.contains("_Player_") && !name.to_ascii_lowercase().contains("crashhandler") && name.ends_with(".log"),
         }
     }
 }
@@ -161,27 +163,43 @@ pub async fn prepare(kind: EngineKind, user_id: Option<u64>, progress: &Progress
             let v = player::ensure_installed(player::Os::Mac, progress, false).await?;
             Ok(Prepared::Player { os: player::Os::Mac, version: v })
         }
-        EngineKind::Sober => Ok(Prepared::Sober { home: sober::prepare(user_id, progress).await? }),
         EngineKind::Droid => {
             let report = ruvai_droid::probe();
             if !report.can_run_games {
                 bail!(
-                    "Ruvai Droid can't run games yet ({}). Switch the engine back to Sober in Settings.",
+                    "Ruvai Droid can't run games here ({}).",
                     report.summary
                 );
             }
-            bail!("Ruvai Droid is not wired up for launching yet.")
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                droid::program()?;
+                let roblox = roblox_apk::ensure(progress).await?;
+                progress(Progress::ready(&roblox.version, &format!("Roblox {} ready", roblox.version)));
+                let apk = roblox.apk();
+                let who = user_id.and_then(|u| crate::accounts::ACCOUNTS.get(u)).map(|a| droid::Who {
+                    user_id: a.user_id,
+                    username: a.username.clone(),
+                    display_name: a.display_name.clone(),
+                });
+                let home = droid::profile(user_id);
+                droid::apply_mods(&home, &apk, &roblox.version)?;
+                Ok(Prepared::Droid { home, apk, who })
+            }
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            bail!("Ruvai Droid runs on x86-64 Linux only.")
         }
     }
 }
 
 pub enum Prepared {
     Player { os: player::Os, version: String },
-    Sober { home: PathBuf },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Droid { home: PathBuf, apk: PathBuf, who: Option<droid::Who> },
 }
 
 /// Start the client with a roblox-player: URI (None = just open the app).
-pub fn spawn(p: &Prepared, uri: Option<&str>) -> Result<Spawned> {
+pub async fn spawn(p: &Prepared, uri: Option<&str>) -> Result<Spawned> {
     match p {
         Prepared::Player { os, version } => {
             let exe = player::executable(*os, version);
@@ -215,9 +233,15 @@ pub fn spawn(p: &Prepared, uri: Option<&str>) -> Result<Spawned> {
             let child = cmd.spawn()?;
             Ok(Spawned { child, log_dir: player::log_dir(*os), log_kind: LogKind::Player })
         }
-        Prepared::Sober { home } => {
-            let child = sober::spawn(home, uri)?;
-            Ok(Spawned { child, log_dir: sober::log_dir(home), log_kind: LogKind::Sober })
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        Prepared::Droid { home, apk, who } => {
+            // The ticket becomes the profile's own session; the runtime is
+            // given the URI for where to go.
+            if let Some(u) = uri {
+                droid::sign_in(home, u).await?;
+            }
+            let child = droid::spawn(home, apk, who.as_ref(), uri)?;
+            Ok(Spawned { child, log_dir: droid::log_dir(home), log_kind: LogKind::Droid })
         }
     }
 }
@@ -238,8 +262,8 @@ pub fn process_running(name: &str) -> bool {
     }
 }
 
-/// Stop a client Ruvai started (its whole process group on Unix, so Sober's
-/// sandbox goes with it).
+/// Stop a client Ruvai started (its whole process group on Unix, so
+/// anything it started goes with it).
 pub fn kill_pid(pid: u32) {
     #[cfg(unix)]
     unsafe {

@@ -135,7 +135,7 @@ pub fn show(_app: &mut App, st: &mut State, ui: &mut Ui) {
                     ui.painter().rect_filled(r, 6, p.raise);
                     egui::Image::new(uri(s)).corner_radius(egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }).paint_at(ui, img);
                     ui.painter().rect_stroke(r, 6, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-                    let clip = ui.painter().with_clip_rect(egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, img.bottom()), egui::pos2(r.right() - 48.0, r.bottom())));
+                    let clip = crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, img.bottom()), egui::pos2(r.right() - 48.0, r.bottom())));
                     clip.text(egui::pos2(r.left() + 8.0, img.bottom() + 12.0), egui::Align2::LEFT_CENTER, s.game.as_deref().unwrap_or("Unknown game"), widgets::font(10.0), p.mute);
                     let t = Local.timestamp_millis_opt(s.taken_at).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default();
                     ui.painter().text(egui::pos2(r.right() - 8.0, img.bottom() + 12.0), egui::Align2::RIGHT_CENTER, t, widgets::font(10.0), p.mute);

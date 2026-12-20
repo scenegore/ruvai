@@ -8,7 +8,7 @@ use crate::rt::Task;
 use crate::widgets::{self, Variant, btn, btn_ex};
 use egui::{RichText, Stroke, Ui, Vec2};
 use parking_lot::Mutex;
-use ruvai_core::engine::{self, EngineKind, Progress, sober};
+use ruvai_core::engine::{self, EngineKind, Progress};
 use ruvai_core::settings::{self, SETTINGS, STATE};
 use std::sync::Arc;
 
@@ -16,9 +16,7 @@ const STEPS: [&str; 5] = ["Welcome", "Account", "Preferences", "Roblox", "Done"]
 
 #[derive(Default)]
 pub struct State {
-    step: usize,
-    sober: Option<Task<sober::SoberStatus>>,
-    sober_status: Option<sober::SoberStatus>,
+    pub(crate) step: usize,
     install: Option<Task<()>>,
     installed: bool,
     progress: Arc<Mutex<Option<Progress>>>,
@@ -63,17 +61,29 @@ fn pref(ui: &mut Ui, first: bool, title: &str, desc: &str, v: &mut bool) {
 
 /// Draw the whole setup flow in `ui` (the area below the title bar).
 pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
-    let p = widgets::pal(ui);
     let ctx = ui.ctx().clone();
     // Sign-in dialogs live on the Accounts page's state.
     let mut acc = std::mem::take(&mut app.pages.accounts);
     crate::pages::accounts::dialogs(app, &mut acc, &ctx);
 
     let full = ui.max_rect();
-    let w = 480.0f32.min(full.width() - 48.0);
-    let area = egui::Rect::from_min_size(egui::pos2(full.center().x - w / 2.0, full.top()), Vec2::new(w, full.height()));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
-    let ui = &mut child;
+    // Scrolls when a step is taller than the window (Preferences is).
+    egui::ScrollArea::vertical().auto_shrink(false).id_salt("onboarding").show(ui, |ui| {
+        let w = 480.0f32.min(full.width() - 48.0);
+        ui.horizontal(|ui| {
+            ui.add_space(((full.width() - w) / 2.0).max(0.0));
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                steps(app, st, &mut acc, &ctx, ui, w, full);
+                ui.add_space(48.0);
+            });
+        });
+    });
+    app.pages.accounts = acc;
+}
+
+fn steps(app: &mut App, st: &mut State, acc: &mut crate::pages::accounts::State, ctx: &egui::Context, ui: &mut Ui, w: f32, full: egui::Rect) {
+    let p = widgets::pal(ui);
     // Vertically centre the content a little below the top.
     ui.add_space((full.height() * 0.12).clamp(16.0, 90.0));
     // Progress bars.
@@ -124,7 +134,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if big(ui, if has { Variant::Secondary } else { Variant::Primary }, Some(ic::QR_CODE), if has { "Add another" } else { "Quick Login" }, true).clicked() {
-                    acc.start_quick(&ctx);
+                    acc.start_quick(ctx);
                 }
                 if big(ui, Variant::Secondary, Some(ic::KEY_ROUND), "Use a cookie", true).clicked() {
                     acc.open_cookie();
@@ -162,18 +172,24 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
             ui.label(widgets::medium("Window", 13.0));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                for (id, label) in [("rail", "Compact"), ("rail-labels", "Compact with labels"), ("classic", "Classic")] {
+                for (id, label) in [("rail", "Compact"), ("rail-labels", "With labels"), ("zen", "Zen"), ("classic", "Classic")] {
                     if widgets::pill(ui, label, None, s.layout == id).clicked() {
                         s.layout = id.into();
                     }
                 }
             });
-            ui.label(RichText::new("Compact is a small window with five hubs; Classic lists every page in a sidebar.").size(12.0).color(p.mute));
+            ui.label(RichText::new("Compact has a slim icon rail; Zen floats the page over a colour gradient; Classic lists every page in a sidebar.").size(12.0).color(p.mute));
             ui.add_space(4.0);
             pref(ui, true, "Update Roblox automatically", "Download new versions in the background.", &mut s.auto_update);
             pref(ui, false, "Multiple Roblox windows", "Play on several accounts at the same time.", &mut s.multi_instance);
             pref(ui, false, "Close Roblox when I leave a game", "Come straight back to Ruvai instead of Roblox's menu.", &mut s.close_on_leave);
             pref(ui, false, "Auto-reconnect", "Rejoin the same server if you get disconnected.", &mut s.auto_reconnect);
+            ui.add_space(14.0);
+            ui.label(widgets::medium("Show in Ruvai", 13.0));
+            ui.label(RichText::new("Extra tools stay hidden unless you want them. Turn them on any time in Settings › Features.").size(12.0).color(p.mute));
+            pref(ui, true, "Trading", "Trades, portfolio value and tracked limiteds.", &mut s.features.trading);
+            pref(ui, false, "Alt tools & macros", "Multi-launch, launch profiles, server hopping and macros.", &mut s.features.alt_tools);
+            pref(ui, false, "Mods & FastFlags", "Custom fonts, cursors, mod packs and engine flags.", &mut s.features.mods);
             if s != before {
                 SETTINGS.set(s);
             }
@@ -182,7 +198,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                 st.step = 3;
             }
         }
-        3 => engine_step(st, ui, &ctx),
+        3 => engine_step(st, ui, ctx),
         _ => {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
             crate::brand::paint_mark(ui.painter(), r, p.fg);
@@ -190,7 +206,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
             h1(ui, "You're all set", 22.0);
             body(
                 ui,
-                "Paste a game link into the bar at the top or press play on any game. Recent games are on Home, and Alt tools has multi-launch, launch profiles and Make Friends.",
+                "Paste a game link into the bar at the top or press play on any game. Your last game is waiting on Home. Click your picture in the corner to switch accounts or launch several at once.",
             );
             ui.add_space(28.0);
             if big(ui, Variant::Primary, None, &format!("Open Ruvai  {}", ic::ARROW_RIGHT), true).clicked() {
@@ -198,7 +214,6 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
             }
         }
     }
-    app.pages.accounts = acc;
 }
 
 fn finish(app: &mut App, _st: &mut State) {
@@ -214,39 +229,32 @@ fn engine_step(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
         if let Some(r) = t.take() {
             st.install = None;
             match r {
-                Ok(()) => {
-                    st.installed = true;
-                    st.sober_status = None;
-                }
+                Ok(()) => st.installed = true,
                 Err(e) => st.error = Some(e),
             }
         }
     }
     let running = st.install.is_some();
-    if kind == EngineKind::Sober {
-        if st.sober_status.is_none() && st.sober.is_none() {
-            st.sober = Some(Task::spawn(ctx, async { Ok(sober::status().await) }));
-        }
-        if let Some(t) = &mut st.sober {
-            if let Some(r) = t.take() {
-                st.sober = None;
-                st.sober_status = r.ok();
-            }
-        }
-        h1(ui, "Get Sober", 22.0);
-        body(ui, "On Linux, Roblox runs through Sober from Flathub. Ruvai gives each account its own Sober profile, sharing the big game files so it takes little extra space.");
+    // Ruvai Droid's copy of Roblox, when it's already there.
+    let droid_version = (kind == EngineKind::Droid).then(engine::roblox_apk::installed).flatten().map(|i| i.version);
+    if kind == EngineKind::Droid {
+        h1(ui, "Download Roblox", 22.0);
+        body(
+            ui,
+            "Ruvai runs Roblox's Android app with its own runtime. It downloads the app (about 240 MB) from the APKPure mirror, checks it's signed by Roblox, and keeps it up to date in the background. If Sober already downloaded Roblox here, Ruvai copies that instead.",
+        );
     } else {
         h1(ui, "Download Roblox", 22.0);
         body(ui, "Ruvai keeps its own copy of the Roblox player (about 200 MB). It doesn't touch any Roblox you already have installed.");
     }
     ui.add_space(20.0);
-    let ready = st.installed || matches!(st.sober_status, Some(sober::SoberStatus::Installed { .. }));
+    let ready = st.installed || droid_version.is_some();
     if ready {
         ui.horizontal(|ui| {
             widgets::icon(ui, ic::CHECK, 15.0, p.fg);
-            let text = match &st.sober_status {
-                Some(sober::SoberStatus::Installed { version }) => format!("Sober {version} is installed."),
-                _ => "Roblox is ready.".into(),
+            let text = match &droid_version {
+                Some(v) => format!("Roblox {v} is ready."),
+                None => "Roblox is ready.".into(),
             };
             ui.label(RichText::new(text).size(13.0));
         });
@@ -268,31 +276,18 @@ fn engine_step(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
         });
         let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), egui::Sense::hover());
         ui.painter().rect_filled(r, 2, p.line);
-        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(r.width() * frac.clamp(0.0, 1.0), 4.0)), 2, p.fg);
+        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, Vec2::new(r.width() * frac.clamp(0.0, 1.0), 4.0)), 2, p.hi);
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     } else {
-        match (&kind, &st.sober_status) {
-            (EngineKind::Sober, Some(sober::SoberStatus::NoFlatpak)) => {
-                widgets::notice(ui, "Flatpak isn't available, so Sober can't run. Install flatpak from your distribution, then come back.", true);
-            }
-            (EngineKind::Sober, None) => widgets::loading(ui),
-            _ => {
-                let label = if kind == EngineKind::Sober { "Install Sober" } else { "Download now" };
-                if big(ui, Variant::Primary, Some(ic::DOWNLOAD), label, true).clicked() {
-                    st.error = None;
-                    let slot = st.progress.clone();
-                    let c2 = ctx.clone();
-                    let progress: engine::ProgressFn = Arc::new(move |p: Progress| {
-                        *slot.lock() = Some(p);
-                        c2.request_repaint();
-                    });
-                    st.install = Some(if kind == EngineKind::Sober {
-                        Task::spawn(ctx, async move { sober::install(&progress).await })
-                    } else {
-                        Task::spawn(ctx, async move { engine::prepare(kind, None, &progress).await.map(|_| ()) })
-                    });
-                }
-            }
+        if big(ui, Variant::Primary, Some(ic::DOWNLOAD), "Download now", true).clicked() {
+            st.error = None;
+            let slot = st.progress.clone();
+            let c2 = ctx.clone();
+            let progress: engine::ProgressFn = Arc::new(move |p: Progress| {
+                *slot.lock() = Some(p);
+                c2.request_repaint();
+            });
+            st.install = Some(Task::spawn(ctx, async move { engine::prepare(kind, None, &progress).await.map(|_| ()) }));
         }
     }
     if let Some(e) = &st.error {

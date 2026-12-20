@@ -1622,6 +1622,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "log",
  "peniko",
+ "png",
  "skrifa",
  "smallvec",
  "vello_common",
@@ -3853,8 +3854,10 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "epaint",
  "futures",
  "image",
+ "libc",
  "open",
  "parking_lot 0.13.0",
  "rfd",
@@ -3884,11 +3887,13 @@ dependencies = [
  "rand 0.10.5",
  "regex",
  "reqwest",
+ "ring",
  "ruvai-droid",
  "scrypt",
  "serde",
  "serde_json",
  "sha1",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -3902,6 +3907,8 @@ dependencies = [
 name = "ruvai-droid"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "serde_json",
  "zip",
 ]
 
@@ -4878,6 +4885,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -4893,6 +4901,7 @@ dependencies = [
  "fearless_simd_macros",
  "glifo",
  "hashbrown 0.17.2",
+ "png",
  "vello_common",
 ]
 

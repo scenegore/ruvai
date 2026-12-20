@@ -3,10 +3,10 @@
 
 use crate::app::{self, App};
 use crate::icon_codes as ic;
-use crate::rt::{Remote, Task};
+use crate::rt::Task;
 use crate::widgets::{self, Variant, btn, btn_ex, card, medium};
-use egui::{Color32, Rect, RichText, Stroke, Ui, Vec2};
-use ruvai_core::engine::{EngineKind, no_progress, sober};
+use egui::{Rect, RichText, Stroke, Ui, Vec2};
+use ruvai_core::engine::{EngineKind, no_progress, roblox_apk};
 use ruvai_core::settings::{self, SETTINGS, Settings};
 use std::path::PathBuf;
 
@@ -15,12 +15,16 @@ const BREAK_MINUTES: [u32; 6] = [30, 45, 60, 90, 120, 180];
 
 #[derive(Default)]
 pub struct State {
-    sober: Remote<sober::SoberStatus>,
-    installing: Option<Task<()>>,
+    /// Check for updates / install from file / roll back, with its toast.
+    roblox_job: Option<Task<(String, String)>>,
+    /// The mod check, run once when the Roblox card is first shown.
+    mod_check: Option<Task<()>>,
+    mods_checked: bool,
     client_id: Option<String>,
     discord_open: bool,
     browser_msg: Option<String>,
     backup: Backup,
+    section: usize,
 }
 
 #[derive(Default)]
@@ -47,8 +51,14 @@ fn row(ui: &mut Ui, first: bool, title: &str, desc: &str, control: impl FnOnce(&
             ui.vertical(|ui| {
                 ui.set_max_width(w.max(200.0));
                 ui.spacing_mut().item_spacing.y = 2.0;
+                if desc.is_empty() {
+                    // Alone, the title lines up with the control's middle.
+                    ui.add_space(7.0);
+                }
                 ui.label(medium(title, 13.0));
-                ui.add(egui::Label::new(RichText::new(desc).size(12.0).color(p.mute)).wrap());
+                if !desc.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(desc).size(12.0).color(p.mute)).wrap());
+                }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
         });
@@ -73,206 +83,150 @@ fn toggle_row(ui: &mut Ui, first: bool, title: &str, desc: &str, v: &mut bool) {
 
 pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    st.sober.poll();
-    if let Some(t) = &mut st.installing {
+    if let Some(t) = &mut st.roblox_job {
         if let Some(r) = t.take() {
-            st.installing = None;
+            st.roblox_job = None;
             match r {
-                Ok(()) => app.toast("success", "Sober installed", ""),
-                Err(e) => app.toast("error", "Sober install failed", e),
+                Ok((title, body)) => app.toast("success", &title, body),
+                Err(e) => app.toast("error", "Roblox", e),
             }
-            st.sober.load(&ctx, async { Ok(sober::status().await) });
         }
     }
-    widgets::page_header(ui, "Settings", None, |_| {});
     let before = settings::settings();
     let mut s = before.clone();
-
-    layout_card(ui, &mut s);
-    theme_card(ui, &mut s);
-    if s.layout == "classic" {
-        sidebar_card(ui, &mut s);
+    const SECTIONS: [(&str, &str); 7] = [
+        (ic::PALETTE, "Appearance"),
+        (ic::PLAY, "Launching"),
+        (ic::GAMEPAD2, "Roblox"),
+        (ic::BELL, "Alerts"),
+        (ic::ARCHIVE, "Backup"),
+        (ic::LAYOUT_GRID, "Features"),
+        (ic::INFO, "About"),
+    ];
+    // Screenshots: RUVAI_SCREENSHOT_SECTION=Roblox opens that section.
+    if crate::shot::active() {
+        if let Some(i) = std::env::var("RUVAI_SCREENSHOT_SECTION").ok().and_then(|n| SECTIONS.iter().position(|(_, l)| l.eq_ignore_ascii_case(&n))) {
+            st.section = i;
+        }
     }
-    backup_card(app, st, ui);
-
-    // Browser links + UI size.
-    let mut browser = s.browser_launch;
-    rows_card(ui, |ui| {
-        row(
-            ui,
-            true,
-            "Open Roblox through Ruvai from the browser",
-            "When you press Play on roblox.com, Ruvai starts the game with your mods and FastFlags. Turning this off gives the link back to whatever handled it before.",
-            |ui| {
-                if widgets::toggle(ui, &mut browser).changed() {
-                    st.browser_msg = crate::pages::tools::register_handler(browser).err().map(|e| format!("Couldn't change the Roblox link handler: {e}"));
+    // Sections on the left, one shown at a time (a row of pills when narrow).
+    let wide = ui.available_width() >= 640.0;
+    if wide {
+        let side_w = 168.0;
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            ui.vertical(|ui| {
+                ui.set_width(side_w);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(widgets::semibold("Settings", 18.0));
+                ui.add_space(10.0);
+                for (i, (icon, label)) in SECTIONS.iter().enumerate() {
+                    if section_item(ui, icon, label, st.section == i, side_w).clicked() {
+                        st.section = i;
+                    }
                 }
-            },
-        );
-        if let Some(m) = &st.browser_msg {
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
-                ui.label(RichText::new(m).size(12.0).color(widgets::pal(ui).mute));
             });
-        }
-        row(ui, false, "Interface size", "Makes everything in Ruvai bigger or smaller.", |ui| {
-            let mut pct = (s.ui_scale * 100.0).round() as i32;
-            if ui.add(egui::Slider::new(&mut pct, 75..=175).step_by(5.0).suffix("%")).changed() {
-                s.ui_scale = pct as f32 / 100.0;
-            }
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                section_enter(ui, st.section);
+                section_body(app, st, ui, &mut s, &ctx);
+            });
         });
-    });
-    // register_handler saved browser_launch itself; keep our copy in step.
-    s.browser_launch = settings::settings().browser_launch;
-
-    notifications_card(ui, &mut s);
-
-    let win = cfg!(windows);
-    rows_card(ui, |ui| {
-        toggle_row(ui, true, "Multiple Roblox windows", "Run several clients at once. Close any Roblox window that was open before Ruvai started.", &mut s.multi_instance);
-        toggle_row(
-            ui,
-            false,
-            "Close Roblox when I leave a game",
-            "Instead of dropping you on Roblox's home screen, the window closes and Ruvai comes back to the front.",
-            &mut s.close_on_leave,
-        );
-        toggle_row(ui, false, "Auto-reconnect", "If a client loses connection or gets disconnected, rejoin the same server automatically.", &mut s.auto_reconnect);
-        if s.auto_reconnect {
-            toggle_row(
-                ui,
-                false,
-                "Smart rejoin",
-                "If the server shut down or you were kicked, join a different server of the same game instead. Never rejoins when the account was signed in somewhere else.",
-                &mut s.smart_rejoin,
-            );
-            toggle_row(
-                ui,
-                false,
-                "Rejoin after a crash",
-                "Also rejoin when a client closes with an error while in a game. Gives up after 3 rejoins in 10 minutes and notifies you.",
-                &mut s.rejoin_on_crash,
-            );
-        }
-        toggle_row(
-            ui,
-            false,
-            "Watch account sign-ins",
-            "Every few hours, check that your saved accounts are still signed in and notify you when one gets signed out.",
-            &mut s.account_watch,
-        );
-        row(ui, false, "Break reminder", "A gentle notification after you've been in game for a while, then again every interval.", |ui| {
-            widgets::toggle(ui, &mut s.session_timer.enabled);
-            if s.session_timer.enabled {
-                let labels: Vec<String> = BREAK_MINUTES.iter().map(|m| if *m >= 60 { format!("every {}h", *m as f32 / 60.0) } else { format!("every {m}m") }).collect();
-                let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
-                let mut i = BREAK_MINUTES.iter().position(|m| *m == s.session_timer.minutes).unwrap_or(2);
-                if widgets::select(ui, "break", &mut i, &refs, 110.0) {
-                    s.session_timer.minutes = BREAK_MINUTES[i];
+    } else {
+        ui.label(widgets::semibold("Settings", 18.0));
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for (i, (_, label)) in SECTIONS.iter().enumerate() {
+                if widgets::pill(ui, label, None, st.section == i).clicked() {
+                    st.section = i;
                 }
             }
         });
-        toggle_row(ui, false, "Price alerts", "Notify me when an item on my Tracked list gets cheaper, hits my price or comes back on sale.", &mut s.price_alerts);
-        toggle_row(
-            ui,
-            false,
-            "Game update alerts",
-            "Notify me when a game I pinned or put in a collection updates. Checked every 30 minutes.",
-            &mut s.game_update_alerts,
-        );
-        if win {
-            toggle_row(ui, false, "Name Roblox windows", "Title each window after its account, so alts are easy to tell apart in the taskbar.", &mut s.rename_windows);
-        }
-        toggle_row(ui, false, "Close to tray", "Keep Ruvai running in the background when the window is closed.", &mut s.close_to_tray);
-    });
-
-    discord_card(st, ui, &mut s);
-    engine_card(app, st, ui, &mut s, &ctx);
-    about_card(app, ui);
+        ui.add_space(12.0);
+        section_enter(ui, st.section);
+        section_body(app, st, ui, &mut s, &ctx);
+    }
 
     if s != before {
         SETTINGS.set(s);
     }
 }
 
-/// Pick the window layout. Each option has a small drawing of itself.
+/// Pick the window layout and the home style. Each option has a small
+/// drawing of itself.
 fn layout_card(ui: &mut Ui, s: &mut Settings) {
     let p = widgets::pal(ui);
-    const OPTIONS: [(&str, &str, &str); 3] = [
-        ("rail", "Compact", "Icon rail, five hubs with tabs. Smallest window."),
-        ("rail-labels", "Compact with labels", "The same hubs with their names beside the icons."),
-        ("classic", "Classic", "The full sidebar with every page listed."),
+    const LAYOUTS: [(&str, &str, &str); 4] = [
+        ("rail", "Compact", "Slim icon rail. Smallest window."),
+        ("rail-labels", "Compact + labels", "The rail with page names."),
+        ("zen", "Zen", "Gradient frame, floating page, pinned games."),
+        ("classic", "Classic", "Full sidebar with every page."),
+    ];
+    const HOMES: [(&str, &str, &str); 4] = [
+        ("spotlight", "Spotlight", "Your last game huge, big PLAY, your avatar beside it."),
+        ("deck", "Launcher deck", "Your games as a grid, PLAY always at the bottom."),
+        ("split", "Split stage", "Avatar on a stage, friends and games at the side."),
+        ("classic", "Classic", "Rows of games with a side column."),
     ];
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(medium("Layout", 13.0));
-        ui.label(RichText::new("Ctrl+B switches labels (or collapses the classic sidebar). The window resizes to suit when you switch to or from Classic.").size(12.0).color(p.mute));
-        ui.add_space(12.0);
-        let w = (ui.available_width() - 16.0) / 3.0;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (id, name, desc) in OPTIONS {
-                let on = s.layout == id;
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 162.0), egui::Sense::click());
-                let stroke = if on { p.fg } else if resp.hovered() { p.line_strong } else { p.line };
-                ui.painter().rect_stroke(r, 8, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-                // Drawing: window, rail/sidebar, tabs, content blocks, account bar.
-                let pic = Rect::from_min_size(r.min + Vec2::new(10.0, 10.0), Vec2::new(r.width() - 20.0, 82.0));
-                ui.painter().rect(pic, 5, p.ink, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-                let side = match id {
-                    "rail" => 12.0,
-                    "rail-labels" => 30.0,
-                    _ => 38.0,
-                };
-                let sb = Rect::from_min_max(pic.min + Vec2::splat(1.0), egui::pos2(pic.left() + side, pic.bottom() - 1.0));
-                ui.painter().rect_filled(sb, 4, p.raise);
-                let rows = if id == "classic" { 10 } else { 4 };
-                for i in 0..rows {
-                    let y = sb.top() + 6.0 + i as f32 * if id == "classic" { 7.0 } else { 10.0 };
-                    let c = if i == 0 { p.fg } else { p.mute.gamma_multiply(0.6) };
-                    ui.painter().circle_filled(egui::pos2(sb.left() + 6.0, y), 2.0, c);
-                    if id != "rail" {
-                        ui.painter().hline(sb.left() + 11.0..=sb.right() - 4.0, y, Stroke::new(1.5, c));
+        ui.label(RichText::new("How the window is arranged. The window resizes when you switch to or from Classic.").size(12.0).color(p.mute));
+        ui.add_space(10.0);
+        if let Some(id) = option_grid(ui, &LAYOUTS, &s.layout, sketch_layout) {
+            s.layout = id.into();
+        }
+        ui.add_space(16.0);
+        ui.label(medium("Home", 13.0));
+        ui.label(RichText::new("What the first page looks like. Click a game to feature it; ▶ or double-click plays.").size(12.0).color(p.mute));
+        ui.add_space(10.0);
+        if let Some(id) = option_grid(ui, &HOMES, &s.home_style, sketch_home) {
+            s.home_style = id.into();
+        }
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(medium("Highlight", 13.0));
+                ui.label(RichText::new("Colour of PLAY, the current page and glows.").size(12.0).color(p.mute));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                const SWATCHES: [(&str, &str); 7] = [
+                    ("", "Theme colour"),
+                    ("#ffffff", "White"),
+                    ("#ff9f1c", "Orange"),
+                    ("#34d27b", "Green"),
+                    ("#00c2ff", "Cyan"),
+                    ("#ff3d6e", "Pink"),
+                    ("#8b5cff", "Violet"),
+                ];
+                for (hex, name) in SWATCHES {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), egui::Sense::click());
+                    let col = if hex.is_empty() { p.fg } else { crate::theme::hex(hex) };
+                    let on = s.highlight == hex;
+                    if hex.is_empty() {
+                        ui.painter().circle_filled(r.center(), 10.0, p.raise);
+                        ui.painter().circle_stroke(r.center(), 6.0, Stroke::new(2.0, col));
+                    } else {
+                        ui.painter().circle_filled(r.center(), 10.0, col);
+                    }
+                    if on || resp.hovered() {
+                        ui.painter().circle_stroke(r.center(), 12.0, Stroke::new(1.5, if on { p.fg } else { p.line_strong }));
+                    }
+                    if resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        s.highlight = hex.into();
                     }
                 }
-                let body = Rect::from_min_max(egui::pos2(sb.right() + 6.0, pic.top() + 6.0), pic.max - Vec2::new(6.0, 6.0));
-                let mut y = body.top();
-                if id != "classic" {
-                    for t in 0..4 {
-                        let x = body.left() + t as f32 * 14.0;
-                        ui.painter().hline(x..=x + 10.0, y + 2.0, Stroke::new(1.5, if t == 0 { p.fg } else { p.mute.gamma_multiply(0.6) }));
-                    }
-                    y += 8.0;
-                }
-                let bottom = if id != "classic" && s.account_bar { body.bottom() - 10.0 } else { body.bottom() };
-                let tile_w = (body.width() - 12.0) / 4.0;
-                for i in 0..4 {
-                    let tr = Rect::from_min_size(egui::pos2(body.left() + i as f32 * (tile_w + 4.0), y), Vec2::new(tile_w, (bottom - y - 4.0).min(28.0)));
-                    ui.painter().rect_filled(tr, 3, p.hover);
-                }
-                if id != "classic" && s.account_bar {
-                    for i in 0..3 {
-                        ui.painter().circle_filled(egui::pos2(body.left() + 4.0 + i as f32 * 12.0, body.bottom() - 3.0), 3.0, if i == 0 { p.fg } else { p.mute });
-                    }
-                }
-                let ty = pic.bottom() + 12.0;
-                ui.painter().text(egui::pos2(r.left() + 12.0, ty), egui::Align2::LEFT_TOP, name, widgets::font_medium(13.0), p.fg);
-                let g = ui.painter().layout(desc.into(), widgets::font(11.0), p.mute, r.width() - 24.0);
-                ui.painter().galley(egui::pos2(r.left() + 12.0, ty + 18.0), g, p.mute);
-                if on {
-                    ui.painter().circle_filled(egui::pos2(r.right() - 16.0, pic.bottom() + 20.0), 7.0, p.fg);
-                    ui.painter().text(egui::pos2(r.right() - 16.0, pic.bottom() + 20.0), egui::Align2::CENTER_CENTER, ic::CHECK, widgets::font_icon(9.0), p.ink);
-                }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    s.layout = id.into();
-                }
-            }
+            });
         });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(medium("Account bar", 13.0));
-                ui.label(RichText::new("Your accounts along the bottom. Click to switch; Ctrl-click several and Play launches them all.").size(12.0).color(p.mute));
+                ui.label(RichText::new("Also show your accounts along the bottom (they're always under your picture in the rail).").size(12.0).color(p.mute));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 widgets::toggle(ui, &mut s.account_bar);
@@ -280,6 +234,159 @@ fn layout_card(ui: &mut Ui, s: &mut Settings) {
         });
     });
     ui.add_space(16.0);
+}
+
+/// A row (or 2×2 grid when narrow) of drawn options; returns the clicked id.
+fn option_grid(ui: &mut Ui, opts: &[(&'static str, &'static str, &'static str)], current: &str, sketch: fn(&Ui, &crate::theme::Palette, &str, Rect)) -> Option<&'static str> {
+    let p = widgets::pal(ui);
+    let full = ui.available_width();
+    let cols = if full >= 620.0 { opts.len() } else { 2 };
+    let w = (full - 8.0 * (cols as f32 - 1.0)) / cols as f32;
+    let mut picked = None;
+    for row in opts.chunks(cols) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (id, name, desc) in row {
+                let on = current == *id;
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 150.0), egui::Sense::click());
+                let hov = resp.hovered();
+                let stroke = if on { Stroke::new(2.0, p.hi) } else if hov { Stroke::new(1.0, p.line_strong) } else { Stroke::new(1.0, p.line) };
+                if on {
+                    ui.painter().rect_filled(r, 10, p.hi.gamma_multiply(0.07));
+                }
+                ui.painter().rect_stroke(r, 10, stroke, egui::StrokeKind::Inside);
+                let pic = Rect::from_min_size(r.min + Vec2::new(10.0, 10.0), Vec2::new(r.width() - 20.0, 72.0));
+                sketch(ui, &p, id, pic);
+                let ty = pic.bottom() + 10.0;
+                ui.painter().text(egui::pos2(r.left() + 12.0, ty), egui::Align2::LEFT_TOP, *name, widgets::font_medium(12.5), p.fg);
+                let g = ui.painter().layout((*desc).into(), widgets::font(10.5), p.mute, r.width() - 24.0);
+                ui.painter().galley(egui::pos2(r.left() + 12.0, ty + 17.0), g, p.mute);
+                if on {
+                    let c = egui::pos2(r.right() - 16.0, ty + 7.0);
+                    ui.painter().circle_filled(c, 7.0, p.hi);
+                    ui.painter().text(c, egui::Align2::CENTER_CENTER, ic::CHECK, widgets::font_icon(9.0), p.hi_fg);
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    picked = Some(*id);
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+    picked
+}
+
+fn sketch_layout(ui: &Ui, p: &crate::theme::Palette, id: &str, pic: Rect) {
+    let paint = ui.painter();
+    let dim = p.mute.gamma_multiply(0.6);
+    if id == "zen" {
+        let mut m = egui::epaint::Mesh::default();
+        let mix = |t: f32| p.ink.lerp_to_gamma(p.hi, t);
+        m.colored_vertex(pic.left_top(), mix(0.5));
+        m.colored_vertex(pic.right_top(), mix(0.15));
+        m.colored_vertex(pic.left_bottom(), mix(0.2));
+        m.colored_vertex(pic.right_bottom(), mix(0.35));
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(1, 3, 2);
+        paint.add(egui::Shape::mesh(m));
+        // essentials grid + tabs
+        for i in 0..6 {
+            let x = pic.left() + 5.0 + (i % 3) as f32 * 9.0;
+            let y = pic.top() + 6.0 + (i / 3) as f32 * 9.0;
+            paint.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::splat(7.0)), 2, p.fg.gamma_multiply(0.35));
+        }
+        paint.rect_filled(Rect::from_min_size(egui::pos2(pic.left() + 5.0, pic.top() + 28.0), Vec2::new(25.0, 6.0)), 2, p.fg);
+        for i in 0..3 {
+            paint.rect_filled(Rect::from_min_size(egui::pos2(pic.left() + 5.0, pic.top() + 38.0 + i as f32 * 8.0), Vec2::new(22.0, 3.0)), 1, p.fg.gamma_multiply(0.4));
+        }
+        let card = Rect::from_min_max(egui::pos2(pic.left() + 36.0, pic.top() + 5.0), pic.max - Vec2::splat(5.0));
+        paint.rect_filled(card, 5, p.ink);
+        paint.rect_filled(Rect::from_min_size(card.min + Vec2::new(6.0, 18.0), Vec2::new(22.0, 7.0)), 2, p.hi);
+        return;
+    }
+    paint.rect(pic, 5, p.ink, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+    let side = match id {
+        "rail" => 12.0,
+        "rail-labels" => 30.0,
+        _ => 38.0,
+    };
+    let sb = Rect::from_min_max(pic.min + Vec2::splat(1.0), egui::pos2(pic.left() + side, pic.bottom() - 1.0));
+    paint.rect_filled(sb, 4, p.raise);
+    let rows = if id == "classic" { 8 } else { 4 };
+    for i in 0..rows {
+        let y = sb.top() + 6.0 + i as f32 * if id == "classic" { 7.5 } else { 10.0 };
+        let c = if i == 0 { p.hi } else { dim };
+        paint.circle_filled(egui::pos2(sb.left() + 6.0, y), 2.0, c);
+        if id != "rail" {
+            paint.hline(sb.left() + 11.0..=sb.right() - 4.0, y, Stroke::new(1.5, c));
+        }
+    }
+    paint.circle_filled(egui::pos2(sb.left() + 6.0, sb.bottom() - 6.0), 3.0, p.fg);
+    let body = Rect::from_min_max(egui::pos2(sb.right() + 6.0, pic.top() + 6.0), pic.max - Vec2::new(6.0, 6.0));
+    for i in 0..3 {
+        let tw = (body.width() - 8.0) / 3.0;
+        paint.rect_filled(Rect::from_min_size(egui::pos2(body.left() + i as f32 * (tw + 4.0), body.top() + 10.0), Vec2::new(tw, 22.0)), 3, p.hover);
+    }
+}
+
+fn sketch_home(ui: &Ui, p: &crate::theme::Palette, id: &str, pic: Rect) {
+    let paint = ui.painter();
+    paint.rect(pic, 5, p.ink, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+    let art = p.hi.gamma_multiply(0.25);
+    let figure = |c: egui::Pos2, s: f32| {
+        paint.add(egui::Shape::ellipse_filled(c + Vec2::new(0.0, s * 0.95), Vec2::new(s * 0.7, s * 0.14), p.hi.gamma_multiply(0.35)));
+        paint.rect_filled(Rect::from_center_size(c - Vec2::new(0.0, s * 0.55), Vec2::splat(s * 0.36)), 2, p.fg.gamma_multiply(0.85));
+        paint.rect_filled(Rect::from_center_size(c - Vec2::new(0.0, s * 0.08), Vec2::new(s * 0.5, s * 0.5)), 2, p.hi);
+        paint.rect_filled(Rect::from_center_size(c + Vec2::new(0.0, s * 0.45), Vec2::new(s * 0.42, s * 0.5)), 2, p.fg.gamma_multiply(0.5));
+    };
+    let play = |r: Rect| {
+        paint.rect_filled(r, 3, p.hi);
+    };
+    match id {
+        "spotlight" => {
+            paint.rect_filled(pic.shrink(1.0), 5, art);
+            paint.rect_filled(Rect::from_min_size(pic.min + Vec2::new(8.0, 14.0), Vec2::new(40.0, 6.0)), 2, p.fg);
+            play(Rect::from_min_size(pic.min + Vec2::new(8.0, 26.0), Vec2::new(24.0, 9.0)));
+            figure(egui::pos2(pic.right() - 26.0, pic.top() + 28.0), 20.0);
+            for i in 0..5 {
+                paint.rect_filled(Rect::from_min_size(egui::pos2(pic.left() + 8.0 + i as f32 * 22.0, pic.bottom() - 16.0), Vec2::new(19.0, 11.0)), 2, p.hover);
+            }
+        }
+        "deck" => {
+            for i in 0..8 {
+                let w = (pic.width() - 16.0 - 12.0) / 4.0;
+                let x = pic.left() + 8.0 + (i % 4) as f32 * (w + 4.0);
+                let y = pic.top() + 6.0 + (i / 4) as f32 * 16.0;
+                paint.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, 13.0)), 2, if i == 0 { p.hi.gamma_multiply(0.6) } else { p.hover });
+            }
+            let bar = Rect::from_min_max(egui::pos2(pic.left() + 1.0, pic.bottom() - 24.0), pic.max - Vec2::splat(1.0));
+            paint.rect_filled(bar, 3, art);
+            play(Rect::from_min_size(bar.min + Vec2::new(7.0, 7.0), Vec2::new(26.0, 10.0)));
+            paint.rect_filled(Rect::from_min_size(bar.min + Vec2::new(38.0, 9.0), Vec2::new(30.0, 5.0)), 2, p.fg.gamma_multiply(0.7));
+        }
+        "split" => {
+            let stage = Rect::from_min_max(pic.min + Vec2::splat(1.0), egui::pos2(pic.left() + pic.width() * 0.6, pic.bottom() - 1.0));
+            paint.rect_filled(stage, 4, art);
+            figure(egui::pos2(stage.center().x, stage.top() + 24.0), 18.0);
+            play(Rect::from_min_size(egui::pos2(stage.left() + 6.0, stage.bottom() - 13.0), Vec2::new(22.0, 8.0)));
+            for i in 0..5 {
+                let y = pic.top() + 8.0 + i as f32 * 12.0;
+                paint.rect_filled(Rect::from_min_size(egui::pos2(stage.right() + 6.0, y), Vec2::new(8.0, 8.0)), 2, p.hover);
+                paint.hline(stage.right() + 18.0..=pic.right() - 8.0, y + 4.0, Stroke::new(1.5, p.mute.gamma_multiply(0.6)));
+            }
+        }
+        _ => {
+            for row in 0..3 {
+                for i in 0..4 {
+                    let x = pic.left() + 8.0 + i as f32 * 16.0;
+                    let y = pic.top() + 8.0 + row as f32 * 20.0;
+                    paint.rect_filled(Rect::from_min_size(egui::pos2(x, y), Vec2::splat(13.0)), 2, p.hover);
+                }
+            }
+            let side = Rect::from_min_max(egui::pos2(pic.right() - 36.0, pic.top() + 8.0), pic.max - Vec2::splat(8.0));
+            paint.rect_filled(side, 3, p.raise);
+        }
+    }
 }
 
 fn caps_label(ui: &mut Ui, text: &str) {
@@ -293,26 +400,6 @@ fn theme_card(ui: &mut Ui, s: &mut Settings) {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(medium("Theme", 13.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Glass / Legacy segmented pill.
-                egui::Frame::new().fill(p.raise).stroke(Stroke::new(1.0, p.line)).corner_radius(99).inner_margin(2).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (on, label, tip) in [(false, "Legacy", "The original flat look"), (true, "Glass", "Frosted panels over a soft glow in your theme colour")] {
-                        let sel = s.glass == on;
-                        let g = ui.painter().layout_no_wrap(label.into(), widgets::font_medium(11.0), Color32::PLACEHOLDER);
-                        let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 24.0), egui::Sense::click());
-                        if sel {
-                            ui.painter().rect_filled(r, 99, p.fg);
-                        }
-                        let c = if sel { p.ink } else if resp.hovered() { p.fg } else { p.dim };
-                        ui.painter().galley(r.center() - g.size() / 2.0, g, c);
-                        if resp.on_hover_text(tip).clicked() {
-                            s.glass = on;
-                        }
-                    }
-                });
-                ui.label(RichText::new("Style").size(12.0).color(p.dim));
-            });
         });
         ui.add_space(12.0);
         for (group, light) in [("Dark", false), ("Light", true)] {
@@ -739,19 +826,7 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
         ui.set_width(ui.available_width());
         ui.label(medium("Roblox client", 13.0));
         ui.add_space(2.0);
-        let uses_sober = current == EngineKind::Sober;
-        if uses_sober {
-            st.sober.ensure(ctx, || async { Ok(sober::status().await) });
-            let text = match &st.sober.data {
-                Some(sober::SoberStatus::Installed { version }) => format!("Runs through Sober · installed: {version}"),
-                Some(sober::SoberStatus::NotInstalled) => "Runs through Sober · not installed".into(),
-                Some(sober::SoberStatus::NoFlatpak) => "Flatpak isn't available, so Sober can't run. Install flatpak from your distribution first.".into(),
-                None => "Checking Sober…".into(),
-            };
-            ui.label(RichText::new(text).size(12.0).color(p.mute));
-        } else {
-            ui.label(RichText::new(format!("Runs through {}.", current.label())).size(12.0).color(p.mute));
-        }
+        ui.label(RichText::new(format!("Runs through {}.", current.label())).size(12.0).color(p.mute));
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -763,24 +838,10 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
             if widgets::select(ui, "engine", &mut i, &refs, 240.0) {
                 s.engine = if i == 0 { "auto".into() } else { kinds[i - 1].id().into() };
             }
-            if uses_sober && matches!(st.sober.data, Some(sober::SoberStatus::NotInstalled)) {
-                if btn_ex(ui, Variant::Primary, Some(ic::DOWNLOAD), "Install Sober from Flathub", st.installing.is_none()).clicked() {
-                    st.installing = Some(Task::spawn(ctx, async { sober::install(&no_progress()).await }));
-                }
-                if st.installing.is_some() {
-                    ui.spinner();
-                }
+            if current == EngineKind::Droid && widgets::link(ui, "Runtime details", 12.0).clicked() {
+                app.open(app::Route::Droid);
             }
         });
-        if current == EngineKind::Droid {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("The native runtime is a research preview and can't run games yet.").size(12.0).color(p.mute));
-                if widgets::link(ui, "Open Droid", 12.0).clicked() {
-                    app.open(app::Route::Droid);
-                }
-            });
-        }
         if !cfg!(target_os = "linux") {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -794,14 +855,16 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
         }
     });
     ui.add_space(16.0);
+    if current == EngineKind::Droid {
+        roblox_card(st, ui, ctx);
+    }
     rows_card(ui, |ui| {
-        toggle_row(
-            ui,
-            true,
-            "Update Roblox automatically",
-            "Download new Roblox versions in the background and before every launch. Off: keep using the installed version.",
-            &mut s.auto_update,
-        );
+        let what = if current == EngineKind::Droid {
+            "Checks for a new Roblox version when Ruvai starts and every 6 hours, and installs it in the background. A game that's running isn't touched; your next launch uses the new version. Off: keep the installed version until you check yourself."
+        } else {
+            "Download new Roblox versions in the background and before every launch. Off: keep using the installed version."
+        };
+        toggle_row(ui, true, "Update Roblox automatically", what, &mut s.auto_update);
         toggle_row(
             ui,
             false,
@@ -809,18 +872,210 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
             "Keeps Roblox's files cached and a sign-in ready when you hover Play, so joins start faster. No Roblox process runs in the background.",
             &mut s.warm_start,
         );
-        if current == EngineKind::Sober {
-            toggle_row(
-                ui,
-                false,
-                "Separate Sober data per account",
-                "Needed to run several accounts at once. Game files are shared through hard links, so this takes little disk space.",
-                &mut s.sober_isolate_profiles,
-            );
-            toggle_row(ui, false, "Private session bus per window", "Stops a second Sober window from handing its launch to the first one.", &mut s.sober_private_bus);
-            toggle_row(ui, false, "Use OpenGL instead of Vulkan", "Try this if Roblox shows a black screen.", &mut s.sober_use_opengl);
+        if current == EngineKind::Droid {
+            toggle_row(ui, false, "Console interface", "Roblox's TV interface, made for playing with a controller.", &mut s.console_ui);
+            // Its three options are too wide for the right-hand column.
+            let line = ui.cursor();
+            ui.painter().hline(line.left()..=line.left() + ui.available_width(), line.top(), Stroke::new(1.0, widgets::pal(ui).line));
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(medium("Game window", 13.0));
+                ui.add(egui::Label::new(RichText::new("How Roblox opens. Borderless and full screen both cover the whole display, top bar included: borderless keeps Alt+Tab and notifications smooth, full screen hands the display to the game for the least delay. F11 switches in game either way.").size(12.0).color(widgets::pal(ui).mute)).wrap());
+                ui.add_space(8.0);
+                const MODES: [(&str, &str); 3] = [("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Full screen")];
+                let mut i = MODES.iter().position(|(id, _)| *id == s.window_mode).unwrap_or(0);
+                let labels: Vec<&str> = MODES.iter().map(|(_, l)| *l).collect();
+                if widgets::segmented(ui, &labels, &mut i) {
+                    s.window_mode = MODES[i].0.into();
+                }
+                // Which display, when there's more than one.
+                let monitors = displays(ui.ctx());
+                if monitors.len() > 1 {
+                    ui.add_space(14.0);
+                    ui.label(medium("Display", 13.0));
+                    ui.add(egui::Label::new(RichText::new("The screen Roblox opens on. Main is the one with the top bar.").size(12.0).color(widgets::pal(ui).mute)).wrap());
+                    ui.add_space(8.0);
+                    let labels: Vec<String> = monitors
+                        .iter()
+                        .map(|m| {
+                            let name = m.model.clone().unwrap_or_else(|| m.name.clone());
+                            if m.primary { format!("{name} · Main") } else { name }
+                        })
+                        .collect();
+                    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                    let mut i = monitors.iter().position(|m| m.name == s.game_display).or_else(|| monitors.iter().position(|m| m.primary)).unwrap_or(0);
+                    if widgets::segmented(ui, &refs, &mut i) {
+                        // The main display is stored as "", so it follows the main one.
+                        s.game_display = if monitors[i].primary { String::new() } else { monitors[i].name.clone() };
+                    }
+                }
+            });
         }
     });
+}
+
+/// How the mods fit the installed version: checked once per session (and by
+/// the updater after every install).
+fn mods_line(st: &mut State, ui: &mut Ui, ctx: &egui::Context, installed: Option<&roblox_apk::Installed>, report: Option<&roblox_apk::ModReport>) {
+    let p = widgets::pal(ui);
+    if let Some(t) = &mut st.mod_check {
+        if t.take().is_some() {
+            st.mod_check = None;
+        }
+    }
+    let Some(installed) = installed else { return };
+    let fresh = report.filter(|r| r.version == installed.version);
+    if fresh.is_none() && !st.mods_checked && st.mod_check.is_none() {
+        st.mods_checked = true;
+        st.mod_check = Some(Task::spawn(ctx, async { tokio::task::spawn_blocking(|| roblox_apk::mod_report().map(|_| ())).await? }));
+    }
+    let Some(r) = fresh else {
+        if st.mod_check.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Checking your mods against this version…").size(12.0).color(p.dim));
+            });
+        }
+        return;
+    };
+    if r.check.replaced == 0 && r.check.unmatched.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    let list = |v: &[String]| {
+        let mut s = v.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+        if v.len() > 4 {
+            s.push_str(&format!(" and {} more", v.len() - 4));
+        }
+        s
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Mods: {} files replace Roblox's in {}.", r.check.replaced, r.version)).size(12.0).color(p.dim));
+        if widgets::link(ui, "Check again", 12.0).clicked() && st.mod_check.is_none() {
+            st.mod_check = Some(Task::spawn(ctx, async { tokio::task::spawn_blocking(|| roblox_apk::mod_report().map(|_| ())).await? }));
+        }
+    });
+    if !r.lost.is_empty() {
+        let prev = r.previous.as_deref().unwrap_or("the previous version");
+        widgets::notice(
+            ui,
+            format!(
+                "The update from {prev} moved or renamed files these mods replaced, so they don't apply in {}: {}. Update the mod for this version, or roll back.",
+                r.version,
+                list(&r.lost)
+            ),
+            true,
+        );
+    }
+    if !r.stray.is_empty() {
+        ui.label(RichText::new(format!("{} files in your Mods folder don't match any Roblox file, so they do nothing: {}", r.stray.len(), list(&r.stray))).size(11.0).color(p.mute));
+    }
+}
+
+/// Ruvai Droid's copy of Roblox: version, updates, install from file, roll back.
+fn roblox_card(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
+    let p = widgets::pal(ui);
+    let installed = roblox_apk::installed();
+    let status = roblox_apk::status();
+    let busy = roblox_apk::busy() || st.roblox_job.is_some();
+    if busy {
+        ctx.request_repaint_after(std::time::Duration::from_millis(400));
+    }
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(medium("Roblox", 13.0));
+        ui.add_space(2.0);
+        let line = match &installed {
+            Some(i) => format!("Version {} · from {} · installed {}", i.version, i.source, widgets::ago_ms(i.installed_at)),
+            None => "Not downloaded yet: it downloads on your first launch, or now with Check for updates.".into(),
+        };
+        ui.label(RichText::new(line).size(12.0).color(p.mute));
+        ui.add_space(6.0);
+        // What the updater is doing.
+        if let Some((v, done, total)) = &status.downloading {
+            let frac = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
+            let mb = |b: u64| b as f64 / (1u64 << 20) as f64;
+            ui.label(RichText::new(format!("Downloading Roblox {v} · {:.0} / {:.0} MB", mb(*done), mb(*total))).size(12.0).color(p.dim));
+            let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), egui::Sense::hover());
+            ui.painter().rect_filled(r, 2, p.line);
+            ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * frac.clamp(0.0, 1.0), 4.0)), 2, p.hi);
+        } else if let Some(v) = &status.installing {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(format!("Checking Roblox's signature and installing ({v})…")).size(12.0).color(p.dim));
+            });
+        } else if status.checking {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Checking for a new version…").size(12.0).color(p.dim));
+            });
+        } else if let Some(at) = status.last_check {
+            let newest = status.latest.as_deref().unwrap_or("?");
+            let text = match &installed {
+                Some(i) if roblox_apk::compare(newest, &i.version) == std::cmp::Ordering::Greater => format!("Version {newest} is available (checked {})", widgets::ago_ms(at)),
+                Some(_) => format!("Up to date (checked {}; the mirror's newest is {newest})", widgets::ago_ms(at)),
+                None => format!("The mirror's newest is {newest} (checked {})", widgets::ago_ms(at)),
+            };
+            ui.label(RichText::new(text).size(12.0).color(p.dim));
+        }
+        if let Some(e) = &status.error {
+            ui.add_space(4.0);
+            widgets::notice(ui, format!("Last update failed: {e}"), true);
+        }
+        mods_line(st, ui, ctx, installed.as_ref(), status.mods.as_ref());
+        if let Some(held) = installed.as_ref().and_then(|i| i.skip_through.clone()) {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Rolled back: versions up to {held} are skipped.")).size(12.0).color(p.mute));
+                if widgets::link(ui, "Allow updates again", 12.0).clicked() {
+                    st.roblox_job = Some(Task::spawn(ctx, async {
+                        roblox_apk::resume_updates()?;
+                        Ok(("Updates allowed".into(), "The next check installs the newest version.".into()))
+                    }));
+                }
+            });
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if btn_ex(ui, Variant::Secondary, Some(ic::DOWNLOAD), "Check for updates", !busy).clicked() {
+                st.roblox_job = Some(Task::spawn(ctx, async {
+                    let had = roblox_apk::installed().is_some();
+                    match if had { roblox_apk::check_and_update(&no_progress()).await? } else { Some(roblox_apk::ensure(&no_progress()).await?) } {
+                        Some(i) => Ok((format!("Roblox {} installed", i.version), format!("From {}. Your next launch uses it.", i.source))),
+                        None => Ok(("Roblox is up to date".into(), String::new())),
+                    }
+                }));
+            }
+            if btn_ex(ui, Variant::Secondary, None, "Install from file…", !busy).clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Roblox APK or bundle", &["apk", "xapk", "apkm", "apks", "zip"]).pick_file() {
+                    st.roblox_job = Some(Task::spawn(ctx, async move {
+                        let i = roblox_apk::import(path, &no_progress()).await?;
+                        Ok((format!("Roblox {} installed", i.version), "Its signature checks out. Your next launch uses it.".into()))
+                    }));
+                }
+            }
+            if let Some(prev) = installed.as_ref().and_then(|i| i.previous.clone()).filter(|v| roblox_apk::root().join(v).join("base.apk").is_file()) {
+                if btn_ex(ui, Variant::Secondary, None, &format!("Roll back to {prev}"), !busy).clicked() {
+                    st.roblox_job = Some(Task::spawn(ctx, async {
+                        let i = roblox_apk::rollback()?;
+                        Ok((format!("Back on Roblox {}", i.version), "Newer versions are skipped until you allow updates again.".into()))
+                    }));
+                }
+            }
+            if busy {
+                ui.spinner();
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Downloads come from the APKPure mirror. Ruvai only installs an APK whose signature proves Roblox built it and nobody changed it since.")
+                .size(11.0)
+                .color(p.mute),
+        );
+    });
+    ui.add_space(16.0);
 }
 
 fn about_card(app: &mut App, ui: &mut Ui) {
@@ -838,14 +1093,26 @@ fn about_card(app: &mut App, ui: &mut Ui) {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if btn(ui, Variant::Ghost, None, "Run setup again").clicked() {
-                    app.start_onboarding();
-                }
                 if btn(ui, Variant::Secondary, Some(ic::FOLDER_OPEN), "Open data folder").clicked() {
                     let _ = open::that(ruvai_core::paths::root());
                 }
                 if ruvai_core::paths::in_flatpak() {
                     ui.label(RichText::new("Updates come through Flatpak.").size(12.0).color(p.mute));
+                }
+            });
+        });
+        ui.add_space(14.0);
+        ui.separator();
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(widgets::medium("Setup", 13.0));
+                ui.label(RichText::new("Go through the first-time setup again: layout, home style, highlight and which features show.").size(12.0).color(p.mute));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if btn(ui, Variant::Primary, Some(ic::REFRESH_CW), "Run setup again").clicked() {
+                    app.start_onboarding();
                 }
             });
         });
@@ -861,4 +1128,197 @@ fn about_card(app: &mut App, ui: &mut Ui) {
             .wrap(),
         );
     });
+}
+
+fn section_item(ui: &mut Ui, icon: &str, label: &str, on: bool, w: f32) -> egui::Response {
+    let p = widgets::pal(ui);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), egui::Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || on, 0.15);
+    if on {
+        ui.painter().rect_filled(r, 10, p.hi.gamma_multiply(0.18));
+        let bar = Rect::from_min_max(egui::pos2(r.left(), r.top() + 9.0), egui::pos2(r.left() + 3.0, r.bottom() - 9.0));
+        ui.painter().rect_filled(bar, 2, p.hi);
+    } else if hov > 0.0 {
+        ui.painter().rect_filled(r, 10, p.raise.gamma_multiply(hov));
+    }
+    let c = if on { p.fg } else { p.mute.lerp_to_gamma(p.fg, hov) };
+    widgets::paint_icon(ui, Rect::from_center_size(egui::pos2(r.left() + 20.0 + hov * 2.0, r.center().y), Vec2::splat(16.0)), icon, 15.0, c);
+    ui.painter().text(egui::pos2(r.left() + 38.0 + hov * 2.0, r.center().y), egui::Align2::LEFT_CENTER, label, widgets::font_medium(13.0), c);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Slide-and-fade the section content in after switching sections.
+fn section_enter(ui: &mut Ui, section: usize) {
+    let id = egui::Id::unique("settings-enter");
+    let now = ui.input(|i| i.time);
+    let (last, since) = ui.ctx().data(|d| d.get_temp::<(usize, f64)>(id)).unwrap_or((section, now - 1.0));
+    let since = if last != section { now } else { since };
+    ui.ctx().data_mut(|d| d.insert_temp(id, (section, since)));
+    let t = ((now - since) / 0.28).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+        let e = 1.0 - (1.0 - t).powi(3);
+        ui.set_opacity(e);
+        ui.add_space((1.0 - e) * 14.0);
+    }
+}
+
+fn launching(st: &mut State, ui: &mut Ui, s: &mut Settings) {
+    let mut browser = s.browser_launch;
+    rows_card(ui, |ui| {
+        row(
+            ui,
+            true,
+            "Open Roblox through Ruvai from the browser",
+            "When you press Play on roblox.com, Ruvai starts the game with your mods and FastFlags. Turning this off gives the link back to whatever handled it before.",
+            |ui| {
+                if widgets::toggle(ui, &mut browser).changed() {
+                    st.browser_msg = crate::pages::tools::register_handler(browser).err().map(|e| format!("Couldn't change the Roblox link handler: {e}"));
+                }
+            },
+        );
+        if let Some(m) = &st.browser_msg {
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 12)).show(ui, |ui| {
+                ui.label(RichText::new(m).size(12.0).color(widgets::pal(ui).mute));
+            });
+        }
+    });
+    // register_handler saved browser_launch itself; keep our copy in step.
+    s.browser_launch = settings::settings().browser_launch;
+    let win = cfg!(windows);
+    rows_card(ui, |ui| {
+        toggle_row(ui, true, "Multiple Roblox windows", "Run several clients at once. Close any Roblox window that was open before Ruvai started.", &mut s.multi_instance);
+        toggle_row(
+            ui,
+            false,
+            "Close Roblox when I leave a game",
+            "Instead of dropping you on Roblox's home screen, the window closes and Ruvai comes back to the front.",
+            &mut s.close_on_leave,
+        );
+        toggle_row(ui, false, "Auto-reconnect", "If a client loses connection or gets disconnected, rejoin the same server automatically.", &mut s.auto_reconnect);
+        if s.auto_reconnect {
+            toggle_row(
+                ui,
+                false,
+                "Smart rejoin",
+                "If the server shut down or you were kicked, join a different server of the same game instead. Never rejoins when the account was signed in somewhere else.",
+                &mut s.smart_rejoin,
+            );
+            toggle_row(
+                ui,
+                false,
+                "Rejoin after a crash",
+                "Also rejoin when a client closes with an error while in a game. Gives up after 3 rejoins in 10 minutes and notifies you.",
+                &mut s.rejoin_on_crash,
+            );
+        }
+        if win {
+            toggle_row(ui, false, "Name Roblox windows", "Title each window after its account, so alts are easy to tell apart in the taskbar.", &mut s.rename_windows);
+        }
+        toggle_row(ui, false, "Close to tray", "Keep Ruvai running in the background when the window is closed.", &mut s.close_to_tray);
+    });
+}
+
+fn features_card(app: &mut App, ui: &mut Ui, s: &mut Settings) {
+    rows_card(ui, |ui| {
+        toggle_row(ui, true, "Trading", "Trades, portfolio value and tracked limiteds (under Market › More).", &mut s.features.trading);
+        toggle_row(ui, false, "Alt tools & macros", "Multi-launch, launch profiles, server hopping and macros (under Accounts).", &mut s.features.alt_tools);
+        toggle_row(ui, false, "Mods & FastFlags", "Custom fonts, cursors, mod packs and engine flags (under Settings).", &mut s.features.mods);
+    });
+    if s.features.mods && widgets::link(ui, "Open Mods & FastFlags", 12.0).clicked() {
+        app.open(app::Route::Flags);
+    }
+}
+
+fn alerts(ui: &mut Ui, s: &mut Settings) {
+    rows_card(ui, |ui| {
+        toggle_row(
+            ui,
+            true,
+            "Watch account sign-ins",
+            "Every few hours, check that your saved accounts are still signed in and notify you when one gets signed out.",
+            &mut s.account_watch,
+        );
+        row(ui, false, "Break reminder", "A gentle notification after you've been in game for a while, then again every interval.", |ui| {
+            widgets::toggle(ui, &mut s.session_timer.enabled);
+            if s.session_timer.enabled {
+                let labels: Vec<String> = BREAK_MINUTES.iter().map(|m| if *m >= 60 { format!("every {}h", *m as f32 / 60.0) } else { format!("every {m}m") }).collect();
+                let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+                let mut i = BREAK_MINUTES.iter().position(|m| *m == s.session_timer.minutes).unwrap_or(2);
+                if widgets::select(ui, "break", &mut i, &refs, 110.0) {
+                    s.session_timer.minutes = BREAK_MINUTES[i];
+                }
+            }
+        });
+        if s.features.trading {
+            toggle_row(ui, false, "Price alerts", "Notify me when an item on my Tracked list gets cheaper, hits my price or comes back on sale.", &mut s.price_alerts);
+        }
+        toggle_row(
+            ui,
+            false,
+            "Game update alerts",
+            "Notify me when a game I pinned or put in a collection updates. Checked every 30 minutes.",
+            &mut s.game_update_alerts,
+        );
+    });
+}
+
+fn section_body(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx: &egui::Context) {
+    match st.section {
+        0 => {
+            layout_card(ui, s);
+            theme_card(ui, s);
+            if s.layout == "classic" {
+                sidebar_card(ui, s);
+            }
+            rows_card(ui, |ui| {
+                row(ui, true, "Interface size", "Makes everything in Ruvai bigger or smaller.", |ui| {
+                    let mut pct = (s.ui_scale * 100.0).round() as i32;
+                    if ui.add(egui::Slider::new(&mut pct, 75..=175).step_by(5.0).suffix("%")).changed() {
+                        s.ui_scale = pct as f32 / 100.0;
+                    }
+                });
+                toggle_row(ui, false, "Interface sounds", "Soft ticks when you hover games, clicks for buttons, and a chime when a game starts.", &mut s.ui_sounds);
+                if s.ui_sounds {
+                    row(ui, false, "Sound volume", "", |ui| {
+                        let mut pct = (s.ui_sound_volume * 100.0).round() as i32;
+                        let r = ui.add(egui::Slider::new(&mut pct, 5..=100).step_by(5.0).suffix("%"));
+                        if r.changed() {
+                            s.ui_sound_volume = pct as f32 / 100.0;
+                        }
+                        if r.drag_stopped() {
+                            crate::sound::play(crate::sound::Cue::Hover);
+                        }
+                    });
+                }
+            });
+        }
+        1 => {
+            launching(st, ui, s);
+            discord_card(st, ui, s);
+        }
+        2 => engine_card(app, st, ui, s, ctx),
+        3 => {
+            notifications_card(ui, s);
+            alerts(ui, s);
+        }
+        4 => backup_card(app, st, ui),
+        5 => features_card(app, ui, s),
+        _ => about_card(app, ui),
+    }
+}
+
+/// The displays the game can open on, read at most every 3 s.
+fn displays(ctx: &egui::Context) -> Vec<ruvai_droid::window::Monitor> {
+    static CACHE: parking_lot::Mutex<Option<(f64, Vec<ruvai_droid::window::Monitor>)>> = parking_lot::Mutex::new(None);
+    let now = ctx.input(|i| i.time);
+    let mut c = CACHE.lock();
+    match &*c {
+        Some((at, v)) if now - at < 3.0 => v.clone(),
+        _ => {
+            let v = ruvai_droid::window::monitors();
+            *c = Some((now, v.clone()));
+            v
+        }
+    }
 }

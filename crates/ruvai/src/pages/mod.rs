@@ -15,6 +15,7 @@ pub mod flags;
 pub mod friends;
 pub mod game;
 pub mod home;
+pub mod home_styles;
 pub mod inbox;
 pub mod macros;
 pub mod market;

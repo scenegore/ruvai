@@ -14,9 +14,9 @@ A Roblox launcher written in Rust, based on [Kuro](https://github.com/scenegore/
 |---------|--------|--------------------------|
 | Windows | The official Roblox player, downloaded from Roblox's servers | Ruvai holds Roblox's single-instance lock |
 | macOS   | The official Roblox app | `open -n` per account |
-| Linux   | [Sober](https://sober.vinegarhq.org) (Flatpak) | Each account gets its own Sober data folder (game files are hard-linked, so this uses little disk space) and its own session bus |
+| Linux (x86-64) | Ruvai Droid: Roblox's Android app on Ruvai's own runtime (`crates/ruvai-droid`) | Each account gets its own profile folder and session |
 
-`crates/ruvai-droid` is the start of Ruvai's own Android runtime, so Linux won't always need Sober. **It can't run games yet.** Today it only inspects the Roblox APK and its native libraries. You can see this on the "Ruvai Droid" page.
+On Linux, Ruvai keeps its own copy of Roblox's Android app (`Roblox/<version>/` in Ruvai's data folder). It downloads x86-64 builds from the APKPure mirror, checks for updates at start and every 6 hours, and installs them in the background (Settings › Roblox › "Update Roblox automatically"). Nothing is installed unless it passes APK Signature Scheme v2 verification against Roblox's pinned signing key, so the mirror can't substitute or modify the app. You can also install an APK or XAPK from a file, and roll back to the previous version.
 
 ## Build
 
@@ -41,7 +41,7 @@ Options:
 
 ## Layout
 
-- `crates/ruvai-core`: accounts (AES-256-GCM, key in the system key store), Roblox web APIs, engines (Windows/macOS player, Sober), launching, activity tracking from logs, warm start, playtime, backups
+- `crates/ruvai-core`: accounts (AES-256-GCM, key in the system key store), Roblox web APIs, engines (Windows/macOS player, Ruvai Droid with the Roblox APK manager and signature check), launching, activity tracking from logs, warm start, playtime, backups
 - `crates/ruvai`: the egui desktop app
 - `crates/ruvai-droid`: research runtime (APK/ELF inspection)
 

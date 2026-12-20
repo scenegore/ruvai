@@ -4,7 +4,7 @@
 #  them with flatpak-cargo-generator instead.)
 app-id: org.ruvai.Ruvai
 runtime: org.freedesktop.Platform
-runtime-version: '25.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -13,15 +13,16 @@ finish-args:
   - --share=network
   - --share=ipc
   - --socket=wayland
-  - --socket=fallback-x11
+  # Ruvai Droid's game window is an X11 window (XWayland on Wayland).
+  - --socket=x11
   - --device=dri
-  # Run Sober on the host (flatpak-spawn --host) with per-account HOME dirs.
-  - --talk-name=org.freedesktop.Flatpak
+  # Ruvai Droid: sound and controllers.
+  - --socket=pulseaudio
+  - --device=input
   # Account key in the system key store.
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
-  # Sober's data (logs, config, asset overlay) and Discord's IPC socket.
-  - --filesystem=~/.var/app/org.vinegarhq.Sober:create
+  # Discord's IPC socket.
   - --filesystem=xdg-run/discord-ipc-0
   - --filesystem=xdg-run/app/com.discordapp.Discord:ro
   - --filesystem=xdg-download:ro
@@ -35,8 +36,10 @@ modules:
   - name: ruvai
     buildsystem: simple
     build-commands:
-      - cargo build --release -p ruvai
+      - cargo build --release -p ruvai -p ruvai-droid --bin ruvai --bin ruvai-droid
       - install -Dm755 target/release/ruvai /app/bin/ruvai
+      # The Ruvai Droid runtime: found next to ruvai.
+      - install -Dm755 target/release/ruvai-droid /app/bin/ruvai-droid
       - mkdir -p /app/share/ruvai && cp -r resources /app/share/ruvai/resources
       - install -Dm644 packaging/org.ruvai.Ruvai.desktop /app/share/applications/org.ruvai.Ruvai.desktop
       - install -Dm644 resources/icon.svg /app/share/icons/hicolor/scalable/apps/org.ruvai.Ruvai.svg

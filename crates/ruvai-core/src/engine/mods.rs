@@ -1,6 +1,6 @@
 //! Mods: the files that replace or add to Roblox's content. The same list is
 //! used by every engine; each engine decides where the files go (the Windows
-//! / macOS install folder, or Sober's asset_overlay).
+//! / macOS install folder, or a Ruvai Droid profile's asset overlay).
 //!
 //! Order matters: generated recolours first, then presets, then the custom
 //! font, then your own Mods folder (which wins over everything).
@@ -51,15 +51,9 @@ fn preset_files(s: &Settings) -> Vec<(String, PathBuf)> {
             }
         }
     }
-    if m.old_sounds {
-        files.push(("content/sounds/ouch.ogg".into(), p.join("Sounds/OldDeath.ogg")));
-        files.push(("content/sounds/action_footsteps_plastic.mp3".into(), p.join("Sounds/OldWalk.mp3")));
-        files.push(("content/sounds/action_jump.mp3".into(), p.join("Sounds/OldJump.mp3")));
-        files.push(("content/sounds/action_get_up.mp3".into(), p.join("Sounds/OldGetUp.mp3")));
-    }
-    if m.mute_landing_sound {
-        files.push(("content/sounds/action_jump_land.mp3".into(), p.join("Sounds/Empty.mp3")));
-    }
+    // Classic sounds and the muted landing are off for now: the Android app
+    // downloads its sounds (it has no content/sounds), so replacing those
+    // files did nothing. The settings stay so they can come back.
     if m.old_avatar_background {
         files.push(("ExtraContent/places/Mobile.rbxl".into(), p.join("OldAvatarBackground.rbxl")));
     }
@@ -113,7 +107,8 @@ fn font_families(src: FontSource) -> Vec<(String, Vec<u8>)> {
 pub fn collect(s: &Settings, generated: Option<&Path>, fonts: FontSource) -> ModSet {
     let mut set = ModSet::new();
     if let Some(gen_dir) = generated {
-        for rel in walk(gen_dir) {
+        // Skip the generator's own index (.files.json).
+        for rel in walk(gen_dir).into_iter().filter(|r| !rel_str(r).starts_with('.')) {
             if let Ok(b) = std::fs::read(gen_dir.join(&rel)) {
                 set.insert(rel_str(&rel), b);
             }
@@ -123,6 +118,17 @@ pub fn collect(s: &Settings, generated: Option<&Path>, fonts: FontSource) -> Mod
         if let Ok(b) = std::fs::read(&src) {
             set.insert(rel, b);
         }
+    }
+    if let Some(name) = &s.mods.sky {
+        let dir = super::sky::dir(name);
+        for f in super::sky::FACES {
+            if let Ok(b) = std::fs::read(dir.join(format!("sky512_{f}.tex"))) {
+                set.insert(super::sky::overlay_path(f), b);
+            }
+        }
+    }
+    if let Some(font) = s.mods.emoji.as_deref().and_then(super::emoji::chosen) {
+        set.insert(super::emoji::TARGET.into(), font);
     }
     if s.mods.custom_font.is_some() {
         if let Ok(font) = std::fs::read(paths::custom_font()) {
@@ -147,6 +153,54 @@ pub fn collect(s: &Settings, generated: Option<&Path>, fonts: FontSource) -> Mod
         }
     }
     set
+}
+
+/// The mod files for Roblox's Android app at `apk` (Ruvai Droid): icon
+/// recolours generated for this version (cached per version), font families
+/// read from this APK, and everything else as usual.
+pub fn collect_for_apk(s: &Settings, apk: &Path, version: &str) -> ModSet {
+    let generated = if s.mod_generator.enabled {
+        let key = format!("android-{version}");
+        super::modgen::cached(&key, &s.mod_generator).or_else(|| super::modgen::generate_from_apk(apk, &key, &s.mod_generator).ok())
+    } else {
+        None
+    };
+    collect(s, generated.as_deref(), FontSource::Apk(apk))
+}
+
+/// Files a mod set adds on purpose (nothing in Roblox to replace).
+const ADDITIONS: [&str; 1] = ["content/fonts/CustomFont.ttf"];
+
+/// The asset paths (relative to `assets/`) in a set of APKs.
+pub fn apk_assets(apks: &[PathBuf]) -> std::io::Result<std::collections::HashSet<String>> {
+    let mut out = std::collections::HashSet::new();
+    for apk in apks {
+        let z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(apk)?)).map_err(std::io::Error::other)?;
+        out.extend(z.file_names().filter_map(|n| n.ok()?.strip_prefix("assets/").map(str::to_string)));
+    }
+    Ok(out)
+}
+
+/// How a mod set lands on one version's assets.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ModCheck {
+    /// Mod files that replace one of Roblox's files.
+    pub replaced: usize,
+    /// Mod files with nothing to replace in this version (Ruvai's own
+    /// additions aside): misnamed, or made for another version.
+    pub unmatched: Vec<String>,
+}
+
+pub fn check(set: &ModSet, assets: &std::collections::HashSet<String>) -> ModCheck {
+    let mut c = ModCheck::default();
+    for rel in set.keys() {
+        if assets.contains(rel) {
+            c.replaced += 1;
+        } else if !ADDITIONS.contains(&rel.as_str()) {
+            c.unmatched.push(rel.clone());
+        }
+    }
+    c
 }
 
 // ── Applying to an install folder (Windows / macOS player) ──────────────────
@@ -208,7 +262,7 @@ pub fn apply_to_install(root: &Path, set: &ModSet) -> std::io::Result<()> {
     Ok(())
 }
 
-// ── Applying to an overlay folder (Sober) ───────────────────────────────────
+// ── Applying to an overlay folder (Ruvai Droid) ───────────────────────────────────
 // The overlay only ever holds mod files, so it is rebuilt from scratch, but
 // only files Ruvai wrote last time are removed (a list is kept), so files a
 // user placed there by hand survive.
@@ -297,4 +351,21 @@ pub fn clear_mods() -> std::io::Result<()> {
         std::fs::remove_dir_all(&d)?;
     }
     std::fs::create_dir_all(d)
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn check_sorts_mod_files() {
+        let mut set = ModSet::new();
+        for rel in ["content/sounds/ouch.ogg", "content/fonts/CustomFont.ttf", "content/textures/gone.png"] {
+            set.insert(rel.into(), vec![1]);
+        }
+        let assets = ["content/sounds/ouch.ogg", "content/textures/other.png"].map(String::from).into_iter().collect();
+        let c = check(&set, &assets);
+        assert_eq!(c.replaced, 1);
+        assert_eq!(c.unmatched, vec!["content/textures/gone.png".to_string()]);
+    }
 }

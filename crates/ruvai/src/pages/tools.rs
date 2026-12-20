@@ -310,7 +310,7 @@ fn follow_card(ui: &mut Ui, st: &mut State, app: &mut App) {
 fn windows_card(ui: &mut Ui) {
     let p = widgets::pal(ui);
     titled(ui, Some(ic::GRID2X2), "Windows", 13.0);
-    ui.label(RichText::new("Window tools (tiling and anti-AFK) are Windows-only for now. Sober runs each client in its own window you can arrange with your desktop's tiling.").size(12.0).color(p.mute));
+    ui.label(RichText::new("Window tools (tiling and anti-AFK) are Windows-only for now. On Linux each client runs in its own window you can arrange with your desktop's tiling.").size(12.0).color(p.mute));
 }
 
 fn friends_card(ui: &mut Ui, st: &mut State, app: &mut App) {
@@ -619,8 +619,11 @@ pub fn register_handler(on: bool) -> anyhow::Result<()> {
         } else {
             let prev = ruvai_core::settings::state().previous_handlers;
             for s in schemes {
-                let target = prev.get(s).cloned().unwrap_or_else(|| "org.vinegarhq.Sober.desktop".into());
-                let _ = std::process::Command::new("xdg-mime").args(["default", &target, s]).status();
+                // Hand the link back to whatever had it before (nothing, if Ruvai
+                // was the first).
+                if let Some(target) = prev.get(s) {
+                    let _ = std::process::Command::new("xdg-mime").args(["default", target, s]).status();
+                }
             }
             let _ = std::fs::remove_file(desktop);
         }

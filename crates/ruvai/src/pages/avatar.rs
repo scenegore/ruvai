@@ -26,6 +26,8 @@ const BG_COLOURS: [&str; 3] = ["#0b0b0f", "#2a2f3a", "#dfe6ee"];
 
 #[derive(Default)]
 pub struct State {
+    bg_menu: bool,
+    show_wearing: bool,
     avatar: Remote<AvatarState>,
     rules: Remote<Rules>,
     backgrounds: Remote<Vec<(u64, String, Option<String>)>>,
@@ -246,12 +248,22 @@ fn left(st: &mut State, ui: &mut Ui, ctx: &egui::Context, w: f32) {
         st.rendering = Some(Task::spawn(ctx, async { Ok(avatar::render(None).await) }));
     }
 
-    // Background.
+    // Background and R6/R15 sit on the render as small controls.
     let mut pick: Option<Option<String>> = None;
-    egui::ScrollArea::horizontal().id_salt("avatar-bgs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(RichText::new("Background").size(11.0).color(p.mute));
+    let br = Rect::from_center_size(egui::pos2(r.left() + 20.0, r.top() + 20.0), Vec2::splat(26.0));
+    let bresp = ui.interact(br, ui.scope_id().with("bg-menu"), Sense::click());
+    ui.painter().circle_filled(br.center(), 13.0 + if bresp.hovered() { 1.0 } else { 0.0 }, Color32::from_black_alpha(140));
+    widgets::paint_icon(ui, br, ic::PALETTE, 13.0, if bresp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(200) });
+    if bresp.on_hover_text("Background").clicked() {
+        st.bg_menu = !st.bg_menu;
+    }
+    if st.bg_menu {
+        let area = egui::Area::new(egui::Id::unique("avatar-bg-menu")).order(egui::Order::Foreground).fixed_pos(br.left_bottom() + Vec2::new(0.0, 6.0)).show(ctx, |ui| {
+            egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.line_strong)).corner_radius(10).inner_margin(8).shadow(ctx.global_style().visuals.popup_shadow).show(ui, |ui| {
+                ui.set_max_width(260.0);
+                ui.label(RichText::new("Background").size(11.0).color(p.mute));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             let mut chip = |ui: &mut Ui, val: Option<String>, width: f32, tip: &str| {
                 let on = bg == val;
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
@@ -290,42 +302,54 @@ fn left(st: &mut State, ui: &mut Ui, ctx: &egui::Context, w: f32) {
                     }
                 }
             }
+                });
+            });
         });
-    });
+        let outside = ctx.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer() && !ctx.pointer_hover_pos().is_some_and(|pos| br.contains(pos));
+        if outside || pick.is_some() {
+            st.bg_menu = false;
+        }
+    }
     if let Some(v) = pick {
         ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("avatar-bg"), v.clone()));
         st.bg = Some(v);
     }
-
-    // R6 / R15.
     let r15 = st.avatar.data.as_ref().map(|a| a.r15);
-    egui::Frame::new().fill(p.raise).stroke(Stroke::new(1.0, p.line)).corner_radius(12).inner_margin(4).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let half = (ui.available_width() - 4.0) / 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for (label, is15) in [("R6", false), ("R15", true)] {
-                let on = r15 == Some(is15);
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(half, 32.0), Sense::click());
-                if on {
-                    ui.painter().rect_filled(r, 8, p.fg);
-                }
-                let c = if on { p.ink } else if resp.hovered() { p.fg } else { p.dim };
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, widgets::font_medium(12.0), c);
-                if resp.clicked() && !on && r15.is_some() && !st.busy() {
-                    st.big_change(ctx, avatar::set_avatar_type(is15));
-                }
-            }
-        });
-    });
+    let seg = Rect::from_min_size(egui::pos2(r.left() + 8.0, r.bottom() - 34.0), Vec2::new(88.0, 26.0));
+    ui.painter().rect_filled(seg, 13, Color32::from_black_alpha(150));
+    for (i, (label, is15)) in [("R6", false), ("R15", true)].into_iter().enumerate() {
+        let cell = Rect::from_min_size(seg.min + Vec2::new(2.0 + i as f32 * 42.0, 2.0), Vec2::new(42.0, 22.0));
+        let resp = ui.interact(cell, ui.scope_id().with(("rig", i)), Sense::click());
+        let on = r15 == Some(is15);
+        if on {
+            ui.painter().rect_filled(cell, 11, p.hi);
+        }
+        let c = if on { p.hi_fg } else if resp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(180) };
+        ui.painter().text(cell.center(), egui::Align2::CENTER_CENTER, label, widgets::font_semibold(11.0), c);
+        if resp.on_hover_text(if is15 { "R15 body" } else { "Classic R6 body" }).clicked() && !on && r15.is_some() && !st.busy() {
+            st.big_change(ctx, avatar::set_avatar_type(is15));
+        }
+    }
 
     // Wearing / adjust.
     let adjusting = st.adjusting.and_then(|id| st.avatar.data.as_ref()?.wearing.iter().find(|w| w.id == id).cloned());
+    if adjusting.is_none() && !st.show_wearing {
+        let n = st.avatar.data.as_ref().map(|a| a.wearing.len()).unwrap_or(0);
+        if widgets::btn(ui, widgets::Variant::Secondary, Some(ic::SHIRT), &format!("Wearing · {n} items")).on_hover_text("Reorder layers, adjust or take off items").clicked() {
+            st.show_wearing = true;
+        }
+        return;
+    }
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         match (&adjusting, st.rules.data.clone()) {
             (Some(item), Some(rules)) => adjust_panel(st, ui, ctx, item, &rules),
-            _ => wearing_list(st, ui, ctx),
+            _ => {
+                if widgets::link(ui, "Hide", 11.0).clicked() {
+                    st.show_wearing = false;
+                }
+                wearing_list(st, ui, ctx)
+            }
         }
     });
 }
@@ -548,13 +572,18 @@ fn right(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
         let each = (ui.available_width() - 4.0 * (n - 1.0)) / n;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            // The highlight slides between sections.
+            let x0 = ui.cursor().left();
+            let sel_x = x0 + st.section as f32 * (each + 4.0);
+            let ax = ui.ctx().animate_value_with_time(ui.scope_id().with("avatar-seg"), sel_x - x0, 0.25) + x0;
+            let top = ui.cursor().top();
+            ui.painter().rect_filled(Rect::from_min_size(egui::pos2(ax, top), Vec2::new(each, 32.0)), 8, p.hi);
             for (i, (label, _)) in SECTIONS.iter().enumerate() {
                 let on = st.section == i;
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(each, 32.0), Sense::click());
-                if on {
-                    ui.painter().rect_filled(r, 8, p.fg);
-                }
-                let c = if on { p.ink } else if resp.hovered() { p.fg } else { p.dim };
+                let near = 1.0 - ((ax - r.left()).abs() / each).min(1.0);
+                let c = if near > 0.5 { p.hi_fg } else if resp.hovered() { p.fg } else { p.dim };
+                let _ = on;
                 let f = if each < 80.0 { 11.0 } else { 13.0 };
                 ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, if on { widgets::font_medium(f) } else { widgets::font(f) }, c);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -667,7 +696,7 @@ fn grid(ui: &mut Ui, tiles: &[(String, Option<String>, bool)], busy: bool) -> Op
                 }
                 let stroke = if *on { p.fg } else if resp.hovered() { p.line_strong } else { p.line };
                 ui.painter().rect_stroke(r, 12, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-                let clip = ui.painter().with_clip_rect(Rect::from_min_max(egui::pos2(r.left() + 8.0, img.bottom()), egui::pos2(r.right() - 8.0, r.bottom())));
+                let clip = crate::widgets::trunc(ui.painter(), Rect::from_min_max(egui::pos2(r.left() + 8.0, img.bottom()), egui::pos2(r.right() - 8.0, r.bottom())));
                 clip.text(egui::pos2(r.left() + 8.0, img.bottom() + 13.0), egui::Align2::LEFT_CENTER, name, widgets::font(11.0), p.dim);
                 if *on {
                     let c = egui::pos2(r.right() - 16.0, r.top() + 16.0);

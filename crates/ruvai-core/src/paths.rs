@@ -52,9 +52,9 @@ pub fn playtime() -> PathBuf {
 pub fn custom_font() -> PathBuf {
     root().join("CustomFont.ttf")
 }
-/// Per-account Sober profiles (each one is a separate $HOME for the Sober Flatpak).
-pub fn sober_profiles() -> PathBuf {
-    root().join("SoberProfiles")
+/// Per-account Ruvai Droid profiles (each the app's files, cache and session).
+pub fn droid_profiles() -> PathBuf {
+    root().join("DroidProfiles")
 }
 pub fn screenshots() -> PathBuf {
     root().join("Screenshots")
@@ -83,7 +83,7 @@ pub fn resources() -> PathBuf {
 }
 
 pub fn ensure_dirs() -> std::io::Result<()> {
-    for d in [root().to_path_buf(), versions(), mods(), downloads(), cache(), sober_profiles()] {
+    for d in [root().to_path_buf(), versions(), mods(), downloads(), cache()] {
         std::fs::create_dir_all(d)?;
     }
     Ok(())

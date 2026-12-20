@@ -115,10 +115,10 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                                 x += 14.0;
                             }
                             let font = if m.is_read { widgets::font_medium(13.0) } else { widgets::font_semibold(13.0) };
-                            let clip = ui.painter().with_clip_rect(r.shrink2(Vec2::new(16.0, 0.0)));
+                            let clip = crate::widgets::trunc(ui.painter(), r.shrink2(Vec2::new(16.0, 0.0)));
                             clip.text(egui::pos2(x, r.center().y - 8.0), egui::Align2::LEFT_CENTER, &m.subject, font, p.fg);
                             let d = clip.text(egui::pos2(r.right() - 16.0, r.center().y + 10.0), egui::Align2::RIGHT_CENTER, local(&m.created, false), widgets::font(11.0), p.mute);
-                            ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(d.left() - 8.0, r.bottom()))).text(
+                            crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(r.min, egui::pos2(d.left() - 8.0, r.bottom()))).text(
                                 egui::pos2(r.left() + 16.0, r.center().y + 10.0),
                                 egui::Align2::LEFT_CENTER,
                                 &m.from,

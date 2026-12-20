@@ -539,7 +539,7 @@ fn health_card(app: &mut App, st: &mut State, ui: &mut Ui) {
         egui::Frame::new().stroke(Stroke::new(1.0, p.line)).corner_radius(6).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let w = ui.available_width();
-            let cols = [w * 0.22, w * 0.2, w * 0.11, w * 0.11, w * 0.13, w * 0.12, w * 0.11];
+            let cols = [w * 0.21, w * 0.18, w * 0.1, w * 0.1, w * 0.13, w * 0.17, w * 0.11];
             let row = |ui: &mut Ui, cells: &mut dyn FnMut(&mut Ui, usize)| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -548,7 +548,12 @@ fn health_card(app: &mut App, st: &mut State, ui: &mut Ui) {
                         let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
                         ui.allocate_ui_with_layout(Vec2::new(*cw, 36.0), layout, |ui| {
                             ui.set_min_size(Vec2::new(*cw, 36.0));
-                            ui.add_space(if i == 0 || i == 6 { 12.0 } else { 8.0 });
+                            // Security follows a right-aligned number: give it room.
+                            ui.add_space(match i {
+                                0 | 6 => 12.0,
+                                5 => 24.0,
+                                _ => 8.0,
+                            });
                             ui.spacing_mut().item_spacing.x = 4.0;
                             cells(ui, i);
                         });

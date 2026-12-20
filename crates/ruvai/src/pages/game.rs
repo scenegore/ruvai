@@ -254,7 +254,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui, universe_id: u64) {
                                 img.paint_at(ui, ir);
                             }
                             let tx = ir.right() + 12.0;
-                            let clip = ui.painter().with_clip_rect(egui::Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(r.right() - 8.0, r.bottom())));
+                            let clip = crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(r.right() - 8.0, r.bottom())));
                             clip.text(egui::pos2(tx, r.center().y - 8.0), egui::Align2::LEFT_CENTER, &x.name, widgets::font_medium(12.0), p.fg.gamma_multiply(a));
                             let sub = if x.owned { "Earned".to_string() } else { format!("{:.1}% of players have it", x.win_rate * if x.win_rate <= 1.0 { 100.0 } else { 1.0 }) };
                             clip.text(egui::pos2(tx, r.center().y + 8.0), egui::Align2::LEFT_CENTER, sub, widgets::font(10.0), p.mute.gamma_multiply(a));
@@ -317,8 +317,8 @@ fn collections_modal(ctx: &egui::Context, st: &mut State, universe_id: u64) {
             ui.painter().rect_stroke(r, 6, Stroke::new(1.0, if on { p.fg } else if resp.hovered() { p.line_strong } else { p.line }), egui::StrokeKind::Inside);
             let b = egui::Rect::from_center_size(egui::pos2(r.left() + 20.0, r.center().y), Vec2::splat(16.0));
             if on {
-                ui.painter().rect_filled(b, 3, p.fg);
-                ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, ic::CHECK, widgets::font_icon(11.0), p.ink);
+                ui.painter().rect_filled(b, 3, p.hi);
+                ui.painter().text(b.center(), egui::Align2::CENTER_CENTER, ic::CHECK, widgets::font_icon(11.0), p.hi_fg);
             } else {
                 ui.painter().rect_stroke(b, 3, Stroke::new(1.0, p.line_strong), egui::StrokeKind::Inside);
             }

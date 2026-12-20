@@ -33,6 +33,12 @@ pub struct State {
     name: String,
     value: String,
     json: String,
+    /// A sky being built in the background: (which, result channel).
+    sky_job: Option<(String, std::sync::mpsc::Receiver<Result<(), String>>)>,
+    sky_msg: Option<(bool, String)>,
+    /// An emoji set being downloaded: (which, task).
+    emoji_job: Option<(String, crate::rt::Task<()>)>,
+    emoji_msg: Option<(bool, String)>,
 }
 
 fn saved(st: &mut State, note: &str) {
@@ -64,10 +70,12 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
         widgets::notice(ui, m.clone(), *err);
         ui.add_space(16.0);
     }
+    graphics(st, ui, &s);
+    skybox(st, ui, &s);
+    fps(st, ui, &s);
     mod_tools(app, st, ui);
     generator(st, ui);
     presets(st, ui, &s);
-    fps(st, ui, &s);
     flags(st, ui, &s);
     import_json(st, ui);
 }
@@ -156,6 +164,8 @@ fn mod_tools(app: &mut App, st: &mut State, ui: &mut Ui) {
             }
         });
     });
+    ui.add_space(16.0);
+    emoji_card(st, ui);
     ui.add_space(16.0);
     // Mod packs.
     let files = st.mod_files.get_or_insert_with(|| mods::walk(&paths::mods()).iter().filter_map(|f| f.strip_prefix(paths::mods()).ok().map(mods::rel_str)).collect()).clone();
@@ -360,9 +370,7 @@ fn presets(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
             }
         });
         ui.add_space(12.0);
-        let rows: [(&str, &str, bool); 3] = [
-            ("Classic sounds", "The old death “oof”, jump, walk and get-up sounds.", s.mods.old_sounds),
-            ("Mute landing sound", "Silences the thud when you land from a jump.", s.mods.mute_landing_sound),
+        let rows: [(&str, &str, bool); 1] = [
             ("Classic avatar background", "The old grey avatar editor backdrop.", s.mods.old_avatar_background),
         ];
         egui::Frame::new().stroke(Stroke::new(1.0, p.line)).corner_radius(6).show(ui, |ui| {
@@ -382,11 +390,7 @@ fn presets(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let mut v = *on;
                             if widgets::toggle(ui, &mut v).changed() {
-                                SETTINGS.update(|x| match i {
-                                    0 => x.mods.old_sounds = v,
-                                    1 => x.mods.mute_landing_sound = v,
-                                    _ => x.mods.old_avatar_background = v,
-                                });
+                                SETTINGS.update(|x| x.mods.old_avatar_background = v);
                                 note = Some(format!("{title} {}.", if v { "on" } else { "off" }));
                             }
                         });
@@ -424,6 +428,318 @@ fn fps(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
     if let Some(f) = set {
         SETTINGS.update(|x| x.fps_cap = f);
         saved(st, "Saved. Applies to the next Roblox window you open.");
+    }
+    ui.add_space(16.0);
+}
+
+/// Skybox: Ruvai's generated skies, or six images of your own.
+fn skybox(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
+    use ruvai_core::engine::sky;
+    let p = widgets::pal(ui);
+    // A build finished?
+    if let Some((name, rx)) = &st.sky_job {
+        match rx.try_recv() {
+            Ok(Ok(())) => {
+                let n = name.clone();
+                SETTINGS.update(|x| x.mods.sky = Some(n));
+                st.sky_msg = Some((false, "Sky set. Applies to the next Roblox window you open.".into()));
+                st.sky_job = None;
+            }
+            Ok(Err(e)) => {
+                st.sky_msg = Some((true, e));
+                st.sky_job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
+            Err(_) => st.sky_job = None,
+        }
+    }
+    let building = st.sky_job.as_ref().map(|j| j.0.clone());
+    let mut choose: Option<Option<String>> = None;
+    let mut custom = false;
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(medium("Skybox", 13.0));
+        ui.label(RichText::new("Replaces Roblox's default sky. Games that set their own sky keep it.").size(12.0).color(p.mute));
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+            let tile = |ui: &mut Ui, label: &str, on: bool, busy: bool, paint: &dyn Fn(&egui::Painter, egui::Rect)| -> bool {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(112.0, 86.0), egui::Sense::click());
+                let pic = egui::Rect::from_min_size(r.min, Vec2::new(112.0, 64.0));
+                let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+                let pic = pic.translate(Vec2::new(0.0, -2.0 * h));
+                paint(&ui.painter().with_clip_rect(pic), pic);
+                let stroke = if on { Stroke::new(2.0, p.hi) } else { Stroke::new(1.0, p.line_strong.lerp_to_gamma(p.hi, h * 0.6)) };
+                ui.painter().rect_stroke(pic, 8, stroke, egui::StrokeKind::Inside);
+                if busy {
+                    ui.painter().rect_filled(pic, 8, egui::Color32::from_black_alpha(140));
+                    ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, "Building…", widgets::font_medium(11.0), egui::Color32::WHITE);
+                    ui.ctx().request_repaint();
+                }
+                ui.painter().text(egui::pos2(r.left() + 2.0, r.bottom() - 8.0), egui::Align2::LEFT_CENTER, label, if on { widgets::font_medium(12.0) } else { widgets::font(12.0) }, if on { p.fg } else { p.dim });
+                resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+            };
+            let cur = s.mods.sky.clone();
+            if tile(ui, "Default", cur.is_none(), false, &|pt, r| {
+                pt.rect_filled(r, 8, p.raise);
+                pt.text(r.center(), egui::Align2::CENTER_CENTER, "Roblox", widgets::font(11.0), p.mute);
+            }) {
+                choose = Some(None);
+            }
+            for pr in sky::PRESETS {
+                let paint = |pt: &egui::Painter, r: egui::Rect| {
+                    let c = |a: [u8; 3]| egui::Color32::from_rgb(a[0], a[1], a[2]);
+                    let mid = r.top() + r.height() * 0.62;
+                    let mut m = egui::epaint::Mesh::default();
+                    for (y, col) in [(r.top(), c(pr.zenith)), (mid, c(pr.horizon)), (r.bottom(), c(pr.ground))] {
+                        m.colored_vertex(egui::pos2(r.left(), y), col);
+                        m.colored_vertex(egui::pos2(r.right(), y), col);
+                    }
+                    m.add_triangle(0, 1, 2);
+                    m.add_triangle(1, 3, 2);
+                    m.add_triangle(2, 3, 4);
+                    m.add_triangle(3, 5, 4);
+                    pt.add(egui::Shape::mesh(m));
+                    if pr.stars > 0.0 {
+                        for i in 0..(pr.stars * 6000.0) as u32 {
+                            let rnd = |k: f32| ((k * 12.9898).sin() * 43758.547).rem_euclid(1.0);
+                            let (fx, fy) = (rnd(i as f32 + 1.0), rnd(i as f32 + 77.0) * 0.6);
+                            pt.circle_filled(egui::pos2(r.left() + fx * r.width(), r.top() + fy * r.height()), 0.8, egui::Color32::from_white_alpha(200));
+                        }
+                    }
+                };
+                if tile(ui, pr.label, cur.as_deref() == Some(pr.id), building.as_deref() == Some(pr.id), &paint) && building.is_none() {
+                    choose = Some(Some(pr.id.to_string()));
+                }
+            }
+            let has_custom = sky::ready("custom");
+            if tile(ui, if has_custom { "Custom · change" } else { "Custom…" }, cur.as_deref() == Some("custom"), building.as_deref() == Some("custom"), &|pt, r| {
+                pt.rect_filled(r, 8, p.panel);
+                pt.text(r.center(), egui::Align2::CENTER_CENTER, ic::FOLDER_OPEN, widgets::font_icon(18.0), p.dim);
+            }) && building.is_none()
+            {
+                custom = true;
+            }
+        });
+        if let Some((err, m)) = &st.sky_msg {
+            ui.add_space(8.0);
+            ui.label(RichText::new(m).size(12.0).color(if *err { crate::theme::BAD } else { p.mute }));
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new("Custom: pick a folder with six images named bk, dn, ft, lf, rt, up (or back, down, front, left, right, top), or six ready-made .tex files.").size(11.0).color(p.mute));
+    });
+    let start = |st: &mut State, name: String, job: Box<dyn FnOnce() -> anyhow::Result<()> + Send>| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(job().map_err(|e| format!("Couldn't build the sky: {e}")));
+        });
+        st.sky_msg = None;
+        st.sky_job = Some((name, rx));
+    };
+    match choose {
+        Some(None) => {
+            SETTINGS.update(|x| x.mods.sky = None);
+            st.sky_msg = Some((false, "Back to Roblox's sky from the next Roblox window.".into()));
+        }
+        Some(Some(id)) if sky::ready(&id) => {
+            SETTINGS.update(|x| x.mods.sky = Some(id));
+            st.sky_msg = Some((false, "Sky set. Applies to the next Roblox window you open.".into()));
+        }
+        Some(Some(id)) => {
+            let i = id.clone();
+            start(st, id, Box::new(move || sky::build_preset(&i)));
+        }
+        None => {}
+    }
+    if custom {
+        if let Some(dir) = rfd::FileDialog::new().set_title("Folder with six sky images").pick_folder() {
+            start(st, "custom".into(), Box::new(move || sky::import_folder(&dir)));
+        }
+    }
+    ui.add_space(16.0);
+}
+
+// ── Flag catalog ────────────────────────────────────────────────────────────
+// Roblox only honours an allowlist of FastFlags now; everything else is
+// ignored. These are the useful ones from that list, explained.
+
+#[derive(Clone, Copy)]
+enum V {
+    B(bool),
+    I(i64),
+}
+
+impl V {
+    fn json(self) -> serde_json::Value {
+        match self {
+            V::B(b) => serde_json::json!(b),
+            V::I(i) => serde_json::json!(i),
+        }
+    }
+}
+
+struct Entry {
+    title: &'static str,
+    what: &'static str,
+    /// Every flag this entry may set (Default removes them all).
+    flags: &'static [&'static str],
+    /// (label, flags to set). "Default" is implied first.
+    choices: &'static [(&'static str, &'static [(&'static str, V)])],
+}
+
+const LOD: [&str; 4] = ["DFIntCSGLevelOfDetailSwitchingDistance", "DFIntCSGLevelOfDetailSwitchingDistanceL12", "DFIntCSGLevelOfDetailSwitchingDistanceL23", "DFIntCSGLevelOfDetailSwitchingDistanceL34"];
+
+const CATALOG: &[Entry] = &[
+    Entry {
+        title: "Graphics quality & view distance",
+        what: "Forces Roblox's render quality, whatever its own slider says. Roblox's servers now lock view distance to this level (the in-game slider no longer adds distance on top), so each option shows the distance it gets today: 500 studs at Lowest, no limit at Max. Roblox can change that table at any time. To see far and keep frame rate up, keep a low level here and raise View distance below.",
+        // The old "Lowest, full view" and View distance flags are listed so
+        // picking any option clears them: none of them did anything in game.
+        flags: &["DFIntDebugFRMQualityLevelOverride", "DFFlagDebugRenderForceTechnologyVoxel", "FIntRenderShadowIntensity", "DFIntFRMFinalDistanceMinStuds"],
+        // Levels and distances from the server's FStringFRMLockstepProfileOverride
+        // (Distance: 1→500, 4-12→1600, 14→3000, 17→10000, 18-21→100000).
+        choices: &[
+            ("Lowest · 500 studs", &[("DFIntDebugFRMQualityLevelOverride", V::I(1))]),
+            ("Low · 1600", &[("DFIntDebugFRMQualityLevelOverride", V::I(4))]),
+            ("Medium · 3000", &[("DFIntDebugFRMQualityLevelOverride", V::I(14))]),
+            ("High · 10000", &[("DFIntDebugFRMQualityLevelOverride", V::I(17))]),
+            ("Max · no limit", &[("DFIntDebugFRMQualityLevelOverride", V::I(21))]),
+        ],
+    },
+    Entry {
+        title: "View distance",
+        what: "Multiplies the view distance that the quality level above gives, so you can keep Lowest quality for frame rate and still see far: at Lowest, 4× is 2000 studs and 10× is 5000. Seeing further draws more, so it costs some FPS.",
+        // Confirmed in play with Shift+F2's "FRM Distance" line: level 1 at
+        // 600% reads "render 3000 view 3000".
+        flags: &["FIntFRMDrawDistanceScalePercent"],
+        choices: &[
+            ("2×", &[("FIntFRMDrawDistanceScalePercent", V::I(200))]),
+            ("4×", &[("FIntFRMDrawDistanceScalePercent", V::I(400))]),
+            ("10×", &[("FIntFRMDrawDistanceScalePercent", V::I(1000))]),
+            ("20×", &[("FIntFRMDrawDistanceScalePercent", V::I(2000))]),
+            ("No limit", &[("FIntFRMDrawDistanceScalePercent", V::I(20000))]),
+        ],
+    },
+    Entry {
+        title: "Anti-aliasing (MSAA)",
+        what: "Smooths jagged edges. Off is the fastest and looks sharper but more jagged; 4× and 8× look smoother and cost GPU time.",
+        flags: &["FIntDebugForceMSAASamples"],
+        choices: &[
+            ("Off", &[("FIntDebugForceMSAASamples", V::I(0))]),
+            ("2×", &[("FIntDebugForceMSAASamples", V::I(2))]),
+            ("4×", &[("FIntDebugForceMSAASamples", V::I(4))]),
+            ("8×", &[("FIntDebugForceMSAASamples", V::I(8))]),
+        ],
+    },
+    Entry {
+        title: "Mesh detail at a distance",
+        what: "How soon far-away meshes switch to simpler versions. Low keeps them simple at every distance: blockier scenery, noticeably more FPS in big maps.",
+        flags: &LOD,
+        choices: &[(
+            "Low",
+            &[
+                ("DFIntCSGLevelOfDetailSwitchingDistance", V::I(0)),
+                ("DFIntCSGLevelOfDetailSwitchingDistanceL12", V::I(0)),
+                ("DFIntCSGLevelOfDetailSwitchingDistanceL23", V::I(0)),
+                ("DFIntCSGLevelOfDetailSwitchingDistanceL34", V::I(0)),
+            ],
+        )],
+    },
+    Entry {
+        title: "Grass",
+        what: "Terrain grass. None removes it completely (cleaner view, more FPS on grassy maps). Still keeps the grass but stops it waving.",
+        flags: &["FIntFRMMinGrassDistance", "FIntFRMMaxGrassDistance", "FIntGrassMovementReducedMotionFactor"],
+        choices: &[
+            ("None", &[("FIntFRMMinGrassDistance", V::I(0)), ("FIntFRMMaxGrassDistance", V::I(0))]),
+            ("Still", &[("FIntGrassMovementReducedMotionFactor", V::I(0))]),
+        ],
+    },
+    Entry {
+        title: "Gray sky",
+        what: "Replaces the sky with flat gray. Mostly a look (and a tiny saving). A Skybox below wins only if this is off.",
+        flags: &["FFlagDebugSkyGray"],
+        choices: &[("On", &[("FFlagDebugSkyGray", V::B(true))])],
+    },
+    Entry {
+        title: "Pause light updates",
+        what: "Stops Roblox recalculating the light and shadow grid. Big CPU saving, but lighting can look wrong when things move or open up (doors, building games).",
+        flags: &["DFFlagDebugPauseVoxelizer"],
+        choices: &[("On", &[("DFFlagDebugPauseVoxelizer", V::B(true))])],
+    },
+    Entry {
+        title: "Native-resolution UI",
+        what: "Turns off display scaling, so on high-DPI screens Roblox's menus render at native size: smaller and sharper.",
+        flags: &["DFFlagDisableDPIScale"],
+        choices: &[("On", &[("DFFlagDisableDPIScale", V::B(true))])],
+    },
+    Entry {
+        title: "Renderer",
+        what: "Which graphics API Roblox prefers. Vulkan is usually smoother on Linux; OpenGL can help with driver bugs.",
+        flags: &["FFlagDebugGraphicsPreferVulkan", "FFlagDebugGraphicsPreferOpenGL"],
+        choices: &[("Vulkan", &[("FFlagDebugGraphicsPreferVulkan", V::B(true))]), ("OpenGL", &[("FFlagDebugGraphicsPreferOpenGL", V::B(true))])],
+    },
+];
+
+/// Which choice is active: Some(0) = Default, Some(i+1) = choice i, None = custom values.
+fn current(e: &Entry, set: &std::collections::BTreeMap<String, serde_json::Value>) -> Option<usize> {
+    if e.flags.iter().all(|f| !set.contains_key(*f)) {
+        return Some(0);
+    }
+    e.choices.iter().position(|(_, fl)| {
+        fl.iter().all(|(k, v)| set.get(*k) == Some(&v.json())) && e.flags.iter().filter(|f| set.contains_key(**f)).count() == fl.len()
+    }).map(|i| i + 1)
+}
+
+fn graphics(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
+    let p = widgets::pal(ui);
+    let mut pick: Option<(usize, usize)> = None;
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(medium("Performance & graphics flags", 13.0));
+        ui.label(RichText::new("FastFlags Roblox still accepts. Pick an option to see it applied to the next Roblox window.").size(12.0).color(p.mute));
+        ui.add_space(6.0);
+        for (ei, e) in CATALOG.iter().enumerate() {
+            ui.add_space(8.0);
+            if ei > 0 {
+                ui.separator();
+                ui.add_space(8.0);
+            }
+            let cur = current(e, &s.fast_flags);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(medium(e.title, 13.0));
+                if cur.is_none() {
+                    ui.label(RichText::new("custom value").size(11.0).color(p.mute));
+                }
+            });
+            ui.add(egui::Label::new(RichText::new(e.what).size(12.0).color(p.mute)).wrap());
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                if widgets::pill(ui, "Default", None, cur == Some(0)).on_hover_text("Roblox decides (removes the flag)").clicked() {
+                    pick = Some((ei, 0));
+                }
+                for (ci, (label, fl)) in e.choices.iter().enumerate() {
+                    let tip: Vec<String> = fl.iter().map(|(k, v)| format!("{k} = {}", v.json())).collect();
+                    if widgets::pill(ui, label, None, cur == Some(ci + 1)).on_hover_text(tip.join("\n")).clicked() {
+                        pick = Some((ei, ci + 1));
+                    }
+                }
+            });
+        }
+    });
+    if let Some((ei, ci)) = pick {
+        let e = &CATALOG[ei];
+        SETTINGS.update(|x| {
+            for f in e.flags {
+                x.fast_flags.remove(*f);
+            }
+            if ci > 0 {
+                for (k, v) in e.choices[ci - 1].1 {
+                    x.fast_flags.insert(k.to_string(), v.json());
+                }
+            }
+        });
+        saved(st, &format!("{}: {}. Applies to the next Roblox window you open.", e.title, if ci == 0 { "Default" } else { e.choices[ci - 1].0 }));
     }
     ui.add_space(16.0);
 }
@@ -517,4 +833,73 @@ fn import_json(st: &mut State, ui: &mut Ui) {
             Err(_) => st.msg = Some((true, "That isn't a JSON object of flags.".into())),
         }
     }
+}
+
+/// Emoji set: Roblox's own (Twemoji), a downloadable set, or the user's font.
+fn emoji_card(st: &mut State, ui: &mut Ui) {
+    use ruvai_core::engine::emoji;
+    let p = widgets::pal(ui);
+    let ctx = ui.ctx().clone();
+    if let Some((id, t)) = &mut st.emoji_job {
+        if let Some(r) = t.take() {
+            let id = id.clone();
+            st.emoji_job = None;
+            st.emoji_msg = Some(match r {
+                Ok(()) => {
+                    SETTINGS.update(|x| x.mods.emoji = Some(id.clone()));
+                    (false, format!("Emoji set to {}. Applies from the next launch.", emoji::preset(&id).map_or(id.as_str(), |p| p.name)))
+                }
+                Err(e) => (true, format!("Couldn't get the emoji set: {e}")),
+            });
+        }
+    }
+    let current = settings::settings().mods.emoji;
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            widgets::icon(ui, ic::PARTY_POPPER, 14.0, p.fg);
+            ui.label(medium("Emoji", 13.0));
+        });
+        ui.label(RichText::new("The emoji in chat, names and game titles. Roblox draws colour fonts of the COLR v0 kind only.").size(12.0).color(p.mute));
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            let busy = st.emoji_job.is_some();
+            let pick = |on: bool| if on { Variant::Primary } else { Variant::Secondary };
+            if btn(ui, pick(current.is_none()), None, "Roblox (Twemoji)").clicked() && !busy {
+                SETTINGS.update(|x| x.mods.emoji = None);
+                st.emoji_msg = Some((false, "Back to Roblox's emoji.".into()));
+            }
+            for preset in emoji::PRESETS {
+                let on = current.as_deref() == Some(preset.id);
+                let label = if busy && st.emoji_job.as_ref().is_some_and(|(id, _)| id == preset.id) { format!("Downloading {}…", preset.name) } else { preset.name.to_string() };
+                if btn(ui, pick(on), None, &label).clicked() && !busy && !on {
+                    let id = preset.id.to_string();
+                    let task_id = id.clone();
+                    st.emoji_job = Some((id, crate::rt::Task::spawn(&ctx, async move { emoji::fetch(&task_id).await.map(|_| ()) })));
+                }
+            }
+            let custom = current.as_deref() == Some(emoji::CUSTOM);
+            if btn(ui, pick(custom), None, if custom { "Your font ✓" } else { "Pick a font…" }).clicked() && !busy {
+                if let Some(path) = rfd::FileDialog::new().add_filter("TrueType font", &["ttf"]).pick_file() {
+                    st.emoji_msg = Some(match emoji::import(&path) {
+                        Ok(()) => {
+                            SETTINGS.update(|x| x.mods.emoji = Some(emoji::CUSTOM.into()));
+                            (false, "Emoji font set. Applies from the next launch.".into())
+                        }
+                        Err(e) => (true, format!("Can't use that font: {e}")),
+                    });
+                }
+            }
+        });
+        if let Some(preset) = current.as_deref().and_then(emoji::preset) {
+            ui.add_space(4.0);
+            ui.label(RichText::new(preset.credit).size(11.0).color(p.mute));
+        }
+        if let Some((err, m)) = &st.emoji_msg {
+            ui.add_space(6.0);
+            widgets::notice(ui, m.clone(), *err);
+        }
+    });
 }

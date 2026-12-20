@@ -130,7 +130,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui, id: Option<u64>) {
                                 egui::Image::new(i.clone()).corner_radius(6).paint_at(ui, ir);
                             }
                             ui.painter().rect_stroke(ir, 6, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-                            let clip = ui.painter().with_clip_rect(r.shrink2(Vec2::new(12.0, 0.0)));
+                            let clip = crate::widgets::trunc(ui.painter(), r.shrink2(Vec2::new(12.0, 0.0)));
                             clip.text(egui::pos2(ir.right() + 12.0, r.center().y - 8.0), egui::Align2::LEFT_CENTER, &g.name, widgets::font_medium(13.0), p.fg);
                             let mut role = g.role.clone();
                             if manages(g.id).is_some() {
@@ -228,7 +228,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui, id: Option<u64>) {
                         if let Some(h) = &m.headshot {
                             egui::Image::new(h.clone()).corner_radius(16).paint_at(ui, ar);
                         }
-                        let clip = ui.painter().with_clip_rect(r.shrink(8.0));
+                        let clip = crate::widgets::trunc(ui.painter(), r.shrink(8.0));
                         clip.text(egui::pos2(ar.right() + 12.0, r.center().y - 7.0), egui::Align2::LEFT_CENTER, &m.display_name, widgets::font_medium(12.0), p.fg);
                         clip.text(egui::pos2(ar.right() + 12.0, r.center().y + 8.0), egui::Align2::LEFT_CENTER, &m.role, widgets::font(11.0), p.mute);
                         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

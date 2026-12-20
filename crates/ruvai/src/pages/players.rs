@@ -87,7 +87,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                     egui::Image::new(h.clone()).corner_radius(20).paint_at(ui, ar);
                 }
                 let tx = ar.right() + 12.0;
-                let clip = ui.painter().with_clip_rect(egui::Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(r.right() - 8.0, r.bottom())));
+                let clip = crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(egui::pos2(tx, r.top()), egui::pos2(r.right() - 8.0, r.bottom())));
                 let nr = clip.text(egui::pos2(tx, r.center().y - 8.0), egui::Align2::LEFT_CENTER, &u.display_name, widgets::font_medium(13.0), p.fg);
                 if u.verified {
                     clip.text(egui::pos2(nr.right() + 4.0, nr.center().y), egui::Align2::LEFT_CENTER, ic::BADGE_CHECK, widgets::font_icon(12.0), p.fg);

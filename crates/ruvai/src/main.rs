@@ -7,6 +7,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod art;
+mod motion;
 mod background;
 mod brand;
 mod drawer;
@@ -14,6 +16,7 @@ mod icon_codes;
 mod palette;
 mod picker;
 mod shot;
+mod sound;
 mod pages;
 mod rt;
 mod theme;
@@ -39,8 +42,18 @@ fn main() -> eframe::Result {
             egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
         });
     // Compact layouts start small; Kuro's classic sidebar needs more room.
+    if ruvai_core::settings::needs_flag_migration() {
+        ruvai_core::settings::SETTINGS.update(|s| {
+            ruvai_core::settings::migrate_flags(s);
+        });
+    }
     let classic = ruvai_core::settings::settings().layout == "classic";
-    let (size, min) = if classic { ([1280.0, 820.0], [900.0, 600.0]) } else { ([760.0, 520.0], [640.0, 440.0]) };
+    let (size, min) = if classic { ([1280.0, 820.0], [900.0, 600.0]) } else { ([1100.0, 660.0], [760.0, 500.0]) };
+    // Screenshot runs can pick the window size: RUVAI_SCREENSHOT_SIZE=w,h.
+    let size = std::env::var("RUVAI_SCREENSHOT_SIZE").ok().filter(|_| crate::shot::active()).and_then(|v| {
+        let (w, h) = v.split_once(',')?;
+        Some([w.trim().parse().ok()?, h.trim().parse().ok()?])
+    }).unwrap_or(size);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Ruvai")
         .with_app_id("org.ruvai.Ruvai")
@@ -53,11 +66,15 @@ fn main() -> eframe::Result {
     }
     eframe::run_native(
         "Ruvai",
-        eframe::NativeOptions { viewport, ..Default::default() },
+        eframe::NativeOptions { viewport, persist_window: !crate::shot::active(), ..Default::default() },
         Box::new(move |cc| {
             let mut a = app::App::new(cc);
             if start_page.as_deref() == Some("onboarding") {
                 a.start_onboarding();
+                // Screenshots: jump to a step.
+                if let (Some(ob), Some(n)) = (a.onboarding.as_mut(), std::env::var("RUVAI_ONBOARD_STEP").ok().and_then(|v| v.parse().ok())) {
+                    ob.step = n;
+                }
             } else if let Some(r) = start_page.as_deref().and_then(app::Route::from_name) {
                 a.open(r);
             }

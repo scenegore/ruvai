@@ -1,8 +1,8 @@
 //! Running clients: launching accounts, following each client's log to know
 //! when it joins / leaves / disconnects, and reacting (close-on-leave,
 //! auto-reconnect, crash rejoin, Discord status, playtime).
-//! Log markers match the ones documented by Bloxstrap/Voidstrap (MIT); Sober
-//! writes the same Roblox log lines.
+//! Log markers match the ones documented by Bloxstrap/Voidstrap (MIT); the
+//! Android client writes the same Roblox log lines.
 
 use crate::accounts::{ACCOUNTS, now_ms};
 use crate::engine::{self, EngineKind, LogKind, ProgressFn};
@@ -142,7 +142,7 @@ pub async fn launch_target(user_id: u64, target: Option<Target>, progress: Progr
     let kind = EngineKind::current();
 
     // One client per account on engines with per-account profiles: a second
-    // Sober in the same profile would fight over its files.
+    // client in the same profile would fight over its files.
     if kind.per_account_profiles() && !for_user(user_id).is_empty() {
         if let Some(existing) = for_user(user_id).first() {
             mark_hopping(existing.pid);
@@ -191,7 +191,7 @@ pub async fn launch_target(user_id: u64, target: Option<Target>, progress: Progr
         }
     };
     let uri = launch::player_uri(&ticket, target.as_ref(), &s.channel);
-    let spawned = engine::spawn(&prepared, Some(&uri))?;
+    let spawned = engine::spawn(&prepared, Some(&uri)).await?;
     let inst = register(spawned, user_id, account.label().to_string(), kind, target);
     ACCOUNTS.update(user_id, |a| a.last_used_at = Some(now_ms()));
     #[cfg(windows)]
@@ -210,7 +210,7 @@ pub async fn launch_raw_uri(uri: &str, progress: ProgressFn) -> Result<Instance>
     }
     let kind = EngineKind::current();
     let prepared = engine::prepare(kind, None, &progress).await?;
-    let spawned = engine::spawn(&prepared, Some(uri))?;
+    let spawned = engine::spawn(&prepared, Some(uri)).await?;
     let target = launch::place_from_uri(uri).map(Target::place);
     Ok(register(spawned, 0, "Browser".into(), kind, target))
 }
@@ -352,7 +352,8 @@ static RE_JOINED: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 const LEFT: &str = "[FLog::SingleSurfaceApp] leaveUGCGameInternal";
 const DISCONNECTED: &str = "[FLog::Network] Time to disconnect replication data:";
-const DISCONNECTED_SOBER: &str = "[DFLog::NetworkClient] Client:Disconnect";
+/// The Android client's disconnect line.
+const DISCONNECTED_ANDROID: &str = "[DFLog::NetworkClient] Client:Disconnect";
 const TELEPORT: &str = "doTeleport: joinScriptUrl";
 
 /// Give each new client the oldest unclaimed log created after it launched.
@@ -470,7 +471,7 @@ fn handle_line(t: &mut Tracked, line: &str, s: &settings::Settings, hopping: boo
         }
         return;
     }
-    if line.contains(DISCONNECTED) || (t.log_kind == LogKind::Sober && line.contains(DISCONNECTED_SOBER) && t.in_game) {
+    if line.contains(DISCONNECTED) || (t.log_kind == LogKind::Droid && line.contains(DISCONNECTED_ANDROID) && t.in_game) {
         if t.teleporting {
             return; // teleports disconnect then join again
         }

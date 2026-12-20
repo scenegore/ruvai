@@ -44,25 +44,54 @@ pub struct Settings {
     pub game_update_alerts: bool,
 
     // ── Ruvai-only ──────────────────────────────────────────────────────
-    /// Which engine runs the game: "auto", "windows-player", "mac-player",
-    /// "sober", or "droid" (Ruvai's own runtime, experimental).
+    /// Which engine runs the game: "auto", "windows-player", "mac-player"
+    /// or "droid" (Ruvai's own runtime for Roblox's Android app, Linux).
+    /// An old "sober" setting falls back to the platform default.
     pub engine: String,
     /// Keep Roblox files, auth and DNS warm so launches start fast.
     pub warm_start: bool,
-    /// Sober: give each account its own isolated Sober profile.
-    pub sober_isolate_profiles: bool,
-    /// Sober: run each instance on a private D-Bus session so a second
-    /// Sober window doesn't hand its link to the first one.
-    pub sober_private_bus: bool,
-    /// Sober: use OpenGL instead of Vulkan.
-    pub sober_use_opengl: bool,
+    /// Ruvai Droid: Roblox's console (TV) interface, made for a controller.
+    pub console_ui: bool,
     /// UI scale (1.0 = 100%).
     pub ui_scale: f32,
     /// Window layout: "rail" (icons + hubs), "rail-labels" (same, with
-    /// labels) or "classic" (Kuro's full sidebar).
+    /// labels), "zen" (gradient frame, floating page, pinned-games sidebar)
+    /// or "classic" (Kuro's full sidebar).
     pub layout: String,
-    /// Compact layouts: the account bar along the bottom for picking alts.
+    /// The account bar along the bottom for picking alts (off by default:
+    /// accounts live at the bottom of the rail).
+    #[serde(rename = "bottomAccountBar")]
     pub account_bar: bool,
+    /// Home: "spotlight" (last game, big art + avatar), "deck" (library grid
+    /// with a Play deck) or "split" (avatar stage + side panel).
+    pub home_style: String,
+    /// Highlight colour for Play, the active page and glows ("" = the
+    /// theme's own colour).
+    pub highlight: String,
+    /// Zen layout: hide the sidebar until the pointer reaches the left edge.
+    pub zen_compact: bool,
+    /// Optional parts of the app, hidden until switched on.
+    pub features: Features,
+    /// How the game window opens: "windowed", "fullscreen" or "borderless".
+    pub window_mode: String,
+    /// The display the game opens on, by connector ("DP-5"); empty for the
+    /// main one.
+    pub game_display: String,
+    /// Soft sounds when hovering games and pressing buttons.
+    pub ui_sounds: bool,
+    /// 0..1.
+    pub ui_sound_volume: f32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Features {
+    /// Trades, Portfolio, Tracked items.
+    pub trading: bool,
+    /// Alt tools (multi-launch, profiles, server hop) and Macros.
+    pub alt_tools: bool,
+    /// Mods & FastFlags.
+    pub mods: bool,
 }
 
 impl Default for Settings {
@@ -101,12 +130,18 @@ impl Default for Settings {
             game_update_alerts: true,
             engine: "auto".into(),
             warm_start: true,
-            sober_isolate_profiles: true,
-            sober_private_bus: true,
-            sober_use_opengl: false,
+            console_ui: false,
             ui_scale: 1.0,
             layout: "rail".into(),
-            account_bar: true,
+            account_bar: false,
+            home_style: "spotlight".into(),
+            highlight: "#8b5cff".into(),
+            zen_compact: false,
+            features: Features::default(),
+            window_mode: "windowed".into(),
+            game_display: String::new(),
+            ui_sounds: true,
+            ui_sound_volume: 0.6,
         }
     }
 }
@@ -132,6 +167,10 @@ pub struct ModPresets {
     pub old_avatar_background: bool,
     pub mute_landing_sound: bool,
     pub custom_font: Option<String>,
+    /// Skybox: a preset id (see engine::sky::PRESETS) or "custom".
+    pub sky: Option<String>,
+    /// Emoji set: a preset id (see engine::emoji::PRESETS) or "custom".
+    pub emoji: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -334,6 +373,32 @@ pub fn effective_flags(s: &Settings) -> BTreeMap<String, FlagValue> {
     flags
 }
 
+/// Flags older Ruvai presets set that do nothing in game: the first four
+/// aren't in this Roblox engine at all, and the view-distance one is in the
+/// engine but not on Roblox's allowlist, so Roblox drops it.
+const DEAD_FLAGS: [&str; 5] = [
+    "DFFlagDebugRenderForceTechnologyVoxel",
+    "FIntRenderShadowIntensity",
+    "DFFlagTextureQualityOverrideEnabled",
+    "DFIntTextureQualityOverride",
+    "DFIntFRMFinalDistanceMinStuds",
+];
+
+/// One-time clean-up at start-up: drop flags that do nothing. Returns true
+/// if it changed anything.
+pub fn needs_flag_migration() -> bool {
+    let s = settings();
+    DEAD_FLAGS.iter().any(|f| s.fast_flags.contains_key(*f))
+}
+
+pub fn migrate_flags(s: &mut Settings) -> bool {
+    let before = s.fast_flags.len();
+    for f in DEAD_FLAGS {
+        s.fast_flags.remove(f);
+    }
+    s.fast_flags.len() != before
+}
+
 /// Accept a flag value typed into a text box: true/false, numbers, else string.
 pub fn parse_flag_value(text: &str) -> FlagValue {
     let t = text.trim();
@@ -353,4 +418,23 @@ pub fn flag_value_text(v: &FlagValue) -> String {
         FlagValue::String(s) => s.clone(),
         other => other.to_string(),
     }
+}
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    #[test]
+    fn dead_flags_are_dropped_and_real_ones_kept() {
+        let mut s = Settings::default();
+        s.fast_flags.insert("DFFlagDebugRenderForceTechnologyVoxel".into(), true.into());
+        s.fast_flags.insert("DFIntDebugFRMQualityLevelOverride".into(), 1.into());
+        s.fast_flags.insert("DFIntFRMFinalDistanceMinStuds".into(), 1500.into());
+        s.fast_flags.insert("DFIntTextureQualityOverride".into(), 0.into());
+        assert!(migrate_flags(&mut s));
+        assert_eq!(s.fast_flags.len(), 1);
+        assert_eq!(s.fast_flags["DFIntDebugFRMQualityLevelOverride"], FlagValue::from(1));
+        assert!(!migrate_flags(&mut s));
+    }
+
 }

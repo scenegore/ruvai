@@ -24,6 +24,9 @@ pub struct Palette {
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
+    /// The bold highlight (Play, active page, glows) and text that reads on it.
+    pub hi: Color32,
+    pub hi_fg: Color32,
 }
 
 /// (id, name, light). Same order as Kuro's theme picker.
@@ -88,6 +91,10 @@ pub fn palette(theme: &str, custom_accent: &str) -> Palette {
         hover = mix(fg, hex("#111111"), 0.08);
     }
     let light = THEMES.iter().any(|(id, _, l)| *id == theme && *l);
+    let hl = ruvai_core::settings::settings().highlight;
+    let hi = if hl.len() == 7 && hl.starts_with('#') { hex(&hl) } else { fg };
+    let lum = 0.2126 * hi.r() as f32 + 0.7152 * hi.g() as f32 + 0.0722 * hi.b() as f32;
+    let hi_fg = if lum > 165.0 { Color32::from_rgb(10, 10, 12) } else { Color32::WHITE };
     Palette {
         ink,
         panel,
@@ -106,6 +113,8 @@ pub fn palette(theme: &str, custom_accent: &str) -> Palette {
         text: fg,
         muted: mute,
         accent: fg,
+        hi,
+        hi_fg,
     }
 }
 
@@ -118,7 +127,32 @@ pub const MEDIUM: &str = "medium";
 pub const SEMIBOLD: &str = "semibold";
 pub const ICONS: &str = "icons";
 
+/// Which emoji the fonts were built with: (chosen set, Roblox version).
+static FONTS_FOR: parking_lot::Mutex<Option<(Option<String>, Option<String>)>> = parking_lot::Mutex::new(None);
+
+fn emoji_key() -> (Option<String>, Option<String>) {
+    (ruvai_core::settings::settings().mods.emoji, ruvai_core::engine::roblox_apk::installed().map(|i| i.version))
+}
+
+/// Rebuild the fonts when the emoji set (or the Roblox version) changes.
+/// Cheap to call every frame: it checks at most every 2 s.
+pub fn refresh_fonts(ctx: &egui::Context) {
+    let t = ctx.input(|i| i.time);
+    let due = ctx.data_mut(|d| {
+        let last = d.get_temp_mut_or_insert_with(egui::Id::unique("fonts-checked"), || t);
+        let due = t - *last > 2.0;
+        if due {
+            *last = t;
+        }
+        due
+    });
+    if due && FONTS_FOR.lock().as_ref() != Some(&emoji_key()) {
+        install_fonts(ctx);
+    }
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
+    *FONTS_FOR.lock() = Some(emoji_key());
     let mut f = FontDefinitions::default();
     let add = |f: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         f.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -127,13 +161,29 @@ pub fn install_fonts(ctx: &egui::Context) {
     add(&mut f, "inter-medium", include_bytes!("../../../resources/fonts/Inter-Medium.ttf"));
     add(&mut f, "inter-semibold", include_bytes!("../../../resources/fonts/Inter-SemiBold.ttf"));
     add(&mut f, "lucide", include_bytes!("../../../resources/fonts/lucide.ttf"));
+    // Every emoji (game names are full of them), in one colour: egui draws
+    // monochrome glyphs only. Noto Emoji, SIL OFL 1.1.
+    add(&mut f, "noto-emoji", include_bytes!("../../../resources/fonts/NotoEmoji-Regular.ttf"));
+    // The emoji the game shows (the chosen set, or Roblox's Twemoji), in
+    // colour, ahead of everything but Inter. Noto Emoji stays as the
+    // fallback for anything it lacks.
+    let game_emoji = ruvai_core::engine::emoji::in_game_font();
+    if let Some(b) = game_emoji {
+        f.font_data.insert("game-emoji".into(), Arc::new(FontData::from_owned(b)));
+    }
     // Proportional: Inter first, then egui's fallbacks (emoji, symbols), then
     // icons so a Lucide glyph can sit inside ordinary text.
     let fallbacks = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let has_game_emoji = f.font_data.contains_key("game-emoji");
     let chain = |first: &str| {
-        let mut v = vec![first.to_string()];
+        // Lucide before the emoji: its icons sit in the Private Use Area,
+        // where emoji fonts keep glyphs of their own.
+        let mut v = vec![first.to_string(), "lucide".into()];
+        if has_game_emoji {
+            v.push("game-emoji".into());
+        }
         v.extend(fallbacks.iter().cloned());
-        v.push("lucide".into());
+        v.push("noto-emoji".into());
         v
     };
     f.families.insert(FontFamily::Proportional, chain("inter"));

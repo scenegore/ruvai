@@ -107,7 +107,7 @@ fn grid(ui: &mut Ui, items: &[GridItem], mut selected: Option<&mut BTreeSet<u64>
                 }
                 let stroke = if on { p.fg } else if selected.is_some() && resp.hovered() { p.line_strong } else { p.line };
                 ui.painter().rect_stroke(r, 6, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-                let clip = ui.painter().with_clip_rect(r.shrink(6.0));
+                let clip = crate::widgets::trunc(ui.painter(), r.shrink(6.0));
                 clip.text(egui::pos2(r.left() + 6.0, img.bottom() + 10.0), egui::Align2::LEFT_CENTER, &i.name, widgets::font(11.0), p.fg);
                 clip.text(egui::pos2(r.left() + 6.0, img.bottom() + 25.0), egui::Align2::LEFT_CENTER, format!("RAP {}", widgets::commas(i.rap)), widgets::font(10.0), p.mute);
                 if extra > 0.0 {
@@ -242,7 +242,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                             if let Some(hs) = &t.partner_headshot {
                                 egui::Image::new(hs.clone()).corner_radius(16).paint_at(ui, ar);
                             }
-                            let clip = ui.painter().with_clip_rect(r.shrink2(Vec2::new(12.0, 0.0)));
+                            let clip = crate::widgets::trunc(ui.painter(), r.shrink2(Vec2::new(12.0, 0.0)));
                             clip.text(egui::pos2(ar.right() + 12.0, r.center().y - 8.0), egui::Align2::LEFT_CENTER, &t.partner_name, widgets::font_medium(13.0), p.fg);
                             clip.text(egui::pos2(ar.right() + 12.0, r.center().y + 9.0), egui::Align2::LEFT_CENTER, format!("{} · {}", t.status, date(&t.created)), widgets::font(11.0), p.mute);
                             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

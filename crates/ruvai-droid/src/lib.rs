@@ -11,13 +11,46 @@
 //! * [`probe`] reports what the host has and what is still missing.
 //!
 //! Roadmap (each step is a large piece of work):
-//!  1. ELF loader for Android x86_64 .so files (relocations, TLS, init arrays).
+//!  1. ELF loader for Android x86_64 .so files ([`loader`]: done for
+//!     Roblox's libraries; TLS and ifuncs not needed yet).
 //!  2. Bionic shim mapping bionic ABI differences onto glibc.
 //!  3. A minimal JNI environment + the Java classes Roblox calls into.
 //!  4. Window/input (Wayland/X11), Vulkan passthrough, audio.
-//!  5. Integrity/anti-tamper behaviour of the Android client.
+//!  5. Integrity: the runtime is an honest environment; it never patches the
+//!     client or bypasses its anti-tamper checks (see docs/runtime-plan.md).
 
 pub mod elf;
+pub mod manifest;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod android;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod window;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod vulkan;
+pub mod text;
+pub mod cookies;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod webview;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod browser;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod audio;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod overlay;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod gamepad;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod launch;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod bionic;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod shim;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod jni;
+#[cfg(all(unix, target_arch = "x86_64"))]
+pub mod loader;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod startup;
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -40,12 +73,18 @@ pub fn probe() -> ProbeReport {
         .iter()
         .any(|p| Path::new(p).exists());
     ProbeReport {
-        can_run_games: false,
-        summary: "runtime not implemented: only APK/ELF inspection exists".into(),
+        can_run_games: cfg!(all(target_os = "linux", target_arch = "x86_64")) && vulkan_loader,
+        summary: if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            "needs x86-64 Linux".into()
+        } else if !vulkan_loader {
+            "no Vulkan loader (libvulkan.so.1) found".into()
+        } else {
+            "experimental: runs the Android app with keyboard, mouse and gamepad".into()
+        },
         host_arch_ok,
         vulkan_loader,
-        steps_done: vec!["APK inspection", "ELF dynamic-section parsing"],
-        steps_missing: vec!["ELF loader", "bionic shim", "JNI environment", "windowing/input", "graphics/audio", "integrity handling"],
+        steps_done: vec!["APK inspection", "ELF dynamic-section parsing", "ELF loader (map + relocate, APS2)", "bionic shim: engine constructors run", "JNI: JNI_OnLoad completes", "libandroid: assets, configuration, looper", "start-up sequence: Java-facing start-up complete (offline, cached flags)", "window: X11 ANativeWindow, EGL and Vulkan surfaces translated", "input: mouse, keys and text boxes through the app's own calls", "landing page loads online (signed out)", "sign-in with browser challenge window, reaches Home", "stays signed in (cookie store)", "joins and plays games (desktop mode: keyboard and mouse)", "mouse lock (pointer capture)", "sound (FMOD → PulseAudio)", "live text overlay", "window resizing", "gamepad (SDL2)", "clipboard paste (Ctrl+V)", "start from the Ruvai launcher (deep links, own session per account)"],
+        steps_missing: vec!["mediandk / AImageReader (camera, video capture)", "packaging (Flatpak)"],
     }
 }
 

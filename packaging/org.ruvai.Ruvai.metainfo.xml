@@ -6,8 +6,24 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <description>
-    <p>Ruvai launches Roblox (through Sober on Linux) with several accounts at once, FastFlags, mods, server finding, friends, trades and playtime stats.</p>
+    <p>Ruvai launches Roblox (on Linux, Roblox's Android app on Ruvai's own runtime, kept up to date automatically) with several accounts at once, FastFlags, mods, server finding, friends, trades and playtime stats.</p>
   </description>
   <launchable type="desktop-id">org.ruvai.Ruvai.desktop</launchable>
+  <developer id="io.github.scenegore">
+    <name>scenegore</name>
+  </developer>
+  <url type="homepage">https://github.com/scenegore/ruvai</url>
+  <url type="bugtracker">https://github.com/scenegore/ruvai/issues</url>
+  <url type="vcs-browser">https://github.com/scenegore/ruvai</url>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-12-21">
+      <description>
+        <p>First release: Roblox's Android app on Ruvai's own runtime, automatic Roblox updates, mods, emoji sets and window modes.</p>
+      </description>
+    </release>
+  </releases>
   <content_rating type="oars-1.1"/>
 </component>

@@ -61,7 +61,7 @@ fn row(ui: &mut Ui, g: &GameCard, h: f32) -> egui::Response {
     } else {
         r.right() - 8.0
     };
-    ui.painter().with_clip_rect(egui::Rect::from_min_max(r.min, egui::pos2(right, r.bottom()))).text(
+    crate::widgets::trunc(ui.painter(), egui::Rect::from_min_max(r.min, egui::pos2(right, r.bottom()))).text(
         egui::pos2(ir.right() + 10.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         &g.name,
