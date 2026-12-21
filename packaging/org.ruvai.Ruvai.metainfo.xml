@@ -19,6 +19,11 @@
     <category>Game</category>
   </categories>
   <releases>
+    <release version="0.1.2" date="2026-12-21">
+      <description>
+        <p>The verification window closes when you finish the check. Ruvai no longer rejoins in a loop when the desktop's display server crashes, or when a rejoined game crashes again right away.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-21">
       <description>
         <p>Skies show on desktop graphics cards: Roblox's default sky and sky mods no longer draw black (as in Murder Mystery 2's lobby).</p>
