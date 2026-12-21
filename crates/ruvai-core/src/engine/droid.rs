@@ -36,6 +36,10 @@ pub fn log_dir(home: &Path) -> PathBuf {
 
 /// The runtime program: next to Ruvai's own executable (or `RUVAI_DROID`,
 /// for development).
+/// The runtime's exit code when the X server went away (Xwayland crashed,
+/// the session ended) rather than the game crashing.
+pub const DISPLAY_LOST: i32 = 75;
+
 pub fn program() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("RUVAI_DROID").map(PathBuf::from).filter(|p| p.is_file()) {
         return Ok(p);

@@ -828,11 +828,18 @@ pub fn run(lib: &'static Library, dirs: &Dirs, wait: Duration, window: bool) -> 
                     let ok = crate::browser::open(&url, &title, visible);
                     milestone(&format!("webview open {window_type:?} {} → {ok}", url.split('?').next().unwrap_or("")));
                 }
-                Request::Mutate { visible: Some(v) } => crate::browser::set_visible(v),
+                Request::Mutate { visible: Some(v) } => {
+                    crate::browser::set_visible(v);
+                    milestone(&format!("webview visible {v}"));
+                }
                 Request::Mutate { visible: None } => {}
                 Request::Close => {
-                    crate::browser::close();
-                    milestone("webview close");
+                    // As the app does: close, then tell the engine it closed.
+                    let was_open = crate::browser::close();
+                    milestone(&format!("webview close (open: {was_open})"));
+                    if was_open {
+                        crate::webview::window_closed();
+                    }
                 }
             }
         }

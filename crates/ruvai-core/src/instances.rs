@@ -62,6 +62,32 @@ struct Registry {
     expected: HashSet<u32>,
     /// Clients being replaced (server hop / rejoin): no auto-reconnect.
     hopping: HashSet<u32>,
+    /// When each account was last rejoined after a crash (ms).
+    rejoined_at: HashMap<u64, i64>,
+}
+
+/// A rejoined game that crashes again this soon is a crash loop.
+const CRASH_LOOP_MS: i64 = 60_000;
+
+/// What to do after a game crashed out of a server.
+#[derive(Debug, PartialEq)]
+enum AfterCrash {
+    Rejoin,
+    /// The display went away (Xwayland crashed): rejoining would only meet
+    /// the same fate, and can bring it down again.
+    DisplayLost,
+    /// It crashed again soon after the last rejoin.
+    Looping,
+}
+
+fn after_crash(code: Option<i32>, last_rejoin: Option<i64>, now: i64) -> AfterCrash {
+    if code == Some(engine::droid::DISPLAY_LOST) {
+        AfterCrash::DisplayLost
+    } else if last_rejoin.is_some_and(|t| now - t < CRASH_LOOP_MS) {
+        AfterCrash::Looping
+    } else {
+        AfterCrash::Rejoin
+    }
 }
 
 static REG: LazyLock<Mutex<Registry>> = LazyLock::new(Default::default);
@@ -280,6 +306,21 @@ fn on_exit(pid: u32, code: Option<i32>) {
     let s = settings::settings();
     if crashed && s.auto_reconnect && s.rejoin_on_crash && snapshot.user_id != 0 {
         if let Some(place) = snapshot.place_id {
+            let now = now_ms();
+            let last = REG.lock().rejoined_at.get(&snapshot.user_id).copied();
+            match after_crash(code, last, now) {
+                AfterCrash::DisplayLost => {
+                    events::notify("warning", "Roblox closed", "The desktop's display server (Xwayland) crashed, so Ruvai didn't rejoin.".to_string(), None);
+                    return;
+                }
+                AfterCrash::Looping => {
+                    events::notify("warning", "Roblox crashed again", format!("It crashed again soon after rejoining, so Ruvai stopped rejoining {}.", snapshot.username), None);
+                    REG.lock().rejoined_at.remove(&snapshot.user_id);
+                    return;
+                }
+                AfterCrash::Rejoin => {}
+            }
+            REG.lock().rejoined_at.insert(snapshot.user_id, now);
             events::notify("warning", "Roblox crashed", format!("Rejoining {} to the game…", snapshot.username), None);
             let job = snapshot.job_id.clone();
             tokio::spawn(async move {
@@ -557,4 +598,18 @@ pub fn update_discord() {
         };
         let _ = tokio::task::spawn_blocking(move || discord::set(&app_id, presence)).await;
     });
+}
+
+#[cfg(test)]
+mod crash_tests {
+    use super::*;
+
+    #[test]
+    fn rejoins_unless_the_display_died_or_it_keeps_crashing() {
+        let now = 1_000_000;
+        assert_eq!(after_crash(Some(1), None, now), AfterCrash::Rejoin);
+        assert_eq!(after_crash(Some(1), Some(now - CRASH_LOOP_MS - 1), now), AfterCrash::Rejoin);
+        assert_eq!(after_crash(Some(1), Some(now - 10_000), now), AfterCrash::Looping);
+        assert_eq!(after_crash(Some(engine::droid::DISPLAY_LOST), None, now), AfterCrash::DisplayLost);
+    }
 }

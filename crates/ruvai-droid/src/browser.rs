@@ -97,6 +97,8 @@ struct Window {
 }
 
 static WINDOW: Mutex<Option<Window>> = Mutex::new(None);
+/// Whether GTK has been set up (the first window opened).
+static GTK_READY: OnceLock<bool> = OnceLock::new();
 /// JavaScript from the engine, waiting for the page (or the main thread).
 static PENDING_JS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -199,8 +201,7 @@ fn connect(a: &Api, obj: P, signal: &CStr, f: usize) {
 /// Open a window on `url` (replacing any open one).
 pub fn open(url: &str, title: &str, visible: bool) -> bool {
     let Some(a) = api() else { return false };
-    static INIT: OnceLock<bool> = OnceLock::new();
-    if !*INIT.get_or_init(|| unsafe { (a.gtk_init_check)(std::ptr::null_mut(), std::ptr::null_mut()) != 0 }) {
+    if !*GTK_READY.get_or_init(|| unsafe { (a.gtk_init_check)(std::ptr::null_mut(), std::ptr::null_mut()) != 0 }) {
         return false;
     }
     close();
@@ -241,13 +242,15 @@ pub fn set_visible(visible: bool) {
     }
 }
 
-/// Close the window, if open (`closeWindow`).
-pub fn close() {
-    let Some(a) = api() else { return };
-    if let Some(w) = WINDOW.lock().unwrap().take() {
+/// Close the window, if open (`closeWindow`). Whether one was open.
+pub fn close() -> bool {
+    let Some(a) = api() else { return false };
+    let closed = WINDOW.lock().unwrap().take();
+    if let Some(w) = &closed {
         unsafe { (a.gtk_widget_destroy)(w.window as P) };
     }
     PENDING_JS.lock().unwrap().clear();
+    closed.is_some()
 }
 
 /// JavaScript for the page (from any thread).
@@ -260,13 +263,15 @@ pub fn is_open() -> bool {
 }
 
 /// Run GTK's pending work and deliver the engine's JavaScript; main thread.
+/// GTK keeps running once set up, with no window open too: a destroyed
+/// window only leaves the screen when GTK gets to process it.
 pub fn pump() {
     let Some(a) = api() else { return };
-    let (view, loaded) = match WINDOW.lock().unwrap().as_ref() {
-        Some(w) => (w.view, w.loaded),
-        None => return,
-    };
-    if loaded {
+    if GTK_READY.get() != Some(&true) {
+        return;
+    }
+    let open = WINDOW.lock().unwrap().as_ref().map(|w| (w.view, w.loaded));
+    if let Some((view, true)) = open {
         let scripts = std::mem::take(&mut *PENDING_JS.lock().unwrap());
         for js in scripts {
             if trace() {

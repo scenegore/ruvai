@@ -22,6 +22,7 @@ type Atom = c_ulong;
 /// The libX11 calls we use.
 struct X11 {
     open_display: extern "C" fn(*const c_char) -> *mut Display,
+    set_io_error_handler: extern "C" fn(Option<extern "C" fn(*mut Display) -> c_int>) -> *mut c_void,
     default_root_window: extern "C" fn(*mut Display) -> XWindow,
     create_simple_window: extern "C" fn(*mut Display, XWindow, c_int, c_int, c_uint, c_uint, c_uint, c_ulong, c_ulong) -> XWindow,
     store_name: extern "C" fn(*mut Display, XWindow, *const c_char) -> c_int,
@@ -117,6 +118,7 @@ fn x11() -> Option<&'static X11> {
         }
         Some(X11 {
             open_display: sym(l, "XOpenDisplay")?,
+            set_io_error_handler: sym(l, "XSetIOErrorHandler")?,
             default_root_window: sym(l, "XDefaultRootWindow")?,
             create_simple_window: sym(l, "XCreateSimpleWindow")?,
             store_name: sym(l, "XStoreName")?,
@@ -150,7 +152,25 @@ fn x11() -> Option<&'static X11> {
 /// exists).
 fn display() -> *mut Display {
     static D: OnceLock<usize> = OnceLock::new();
-    *D.get_or_init(|| x11().map(|x| (x.open_display)(std::ptr::null()) as usize).unwrap_or(0)) as *mut Display
+    *D.get_or_init(|| {
+        x11()
+            .map(|x| {
+                (x.set_io_error_handler)(Some(display_lost));
+                (x.open_display)(std::ptr::null()) as usize
+            })
+            .unwrap_or(0)
+    }) as *mut Display
+}
+
+/// The exit code when the X server went away (Xwayland crashed, the session
+/// ended): not the game crashing, so the launcher doesn't rejoin.
+/// `ruvai_core::engine::droid::DISPLAY_LOST` is the same number.
+pub const DISPLAY_LOST: i32 = 75;
+
+/// Xlib's fatal I/O error handler: the connection to the X server is gone.
+extern "C" fn display_lost(_d: *mut Display) -> c_int {
+    eprintln!("ruvai-droid: lost the connection to the display (the X server went away)");
+    std::process::exit(DISPLAY_LOST)
 }
 
 /// What the engine holds as `ANativeWindow*`.
