@@ -162,6 +162,23 @@ fn display() -> *mut Display {
     }) as *mut Display
 }
 
+/// Make the game window invisible at once (fully transparent), from any
+/// thread: for leaving, so nothing drawn after that shows. The window stays
+/// mapped, so presenting to it carries on as before.
+pub fn hide_now() {
+    let (Some(x), p) = (x11(), WINDOW.load(Ordering::SeqCst)) else { return };
+    let d = display();
+    if p == 0 || d.is_null() {
+        return;
+    }
+    let w = unsafe { &*(p as *const NativeWindow) };
+    const XA_CARDINAL: Atom = 6;
+    let opacity: [c_long; 1] = [0];
+    let a = (x.intern_atom)(d, c"_NET_WM_WINDOW_OPACITY".as_ptr(), 0);
+    (x.change_property)(d, w.xwin, a, XA_CARDINAL, 32, 0, opacity.as_ptr() as *const u8, 1);
+    (x.flush)(d);
+}
+
 /// The exit code when the X server went away (Xwayland crashed, the session
 /// ended): not the game crashing, so the launcher doesn't rejoin.
 /// `ruvai_core::engine::droid::DISPLAY_LOST` is the same number.

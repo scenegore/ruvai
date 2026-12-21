@@ -567,6 +567,9 @@ fn register_java() {
             IN_GAME.store(true, std::sync::atomic::Ordering::SeqCst);
         } else if IN_GAME.swap(false, std::sync::atomic::Ordering::SeqCst) && CLOSE_ON_LEAVE.load(std::sync::atomic::Ordering::SeqCst) {
             milestone("left the game");
+            // The engine starts drawing the home screen now, and a frame or
+            // two of it would show while the runtime shuts down.
+            crate::window::hide_now();
             QUIT.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         Value::Void
