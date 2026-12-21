@@ -87,6 +87,24 @@ pub fn set_overlay(dir: &std::path::Path) {
 
 fn find_asset(name: &str) -> Option<Asset> {
     let rel = name.trim_start_matches('/');
+    let mut found = find_raw(rel)?;
+    // ETC1 sky faces draw black on desktop GPUs: hand them over decoded.
+    if crate::ktx::is_sky(rel) {
+        static DONE: Mutex<Vec<(String, std::sync::Arc<Vec<u8>>)>> = Mutex::new(Vec::new());
+        let cached = DONE.lock().unwrap().iter().find(|(n, _)| n == rel).map(|(_, d)| d.clone());
+        let data = cached.or_else(|| {
+            let d = std::sync::Arc::new(crate::ktx::etc1_to_rgba(&found.data)?);
+            DONE.lock().unwrap().push((rel.to_string(), d.clone()));
+            Some(d)
+        });
+        if let Some(d) = data {
+            found = Asset { data: d.to_vec(), pos: 0, stored: None };
+        }
+    }
+    Some(found)
+}
+
+fn find_raw(rel: &str) -> Option<Asset> {
     if let Some(dir) = OVERLAY.get() {
         if !rel.split('/').any(|c| c == "..") {
             if let Ok(data) = std::fs::read(dir.join(rel)) {

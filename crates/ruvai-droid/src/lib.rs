@@ -28,6 +28,7 @@ pub mod window;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod vulkan;
 pub mod text;
+pub mod ktx;
 pub mod cookies;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod webview;

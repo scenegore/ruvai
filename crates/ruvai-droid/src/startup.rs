@@ -14,7 +14,6 @@
 use crate::jni::{self, new_class, new_instance, new_object_array, new_string, Value};
 use crate::loader::Library;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -250,44 +249,6 @@ fn input_native<T: Copy>(class: &'static str, method: &'static str) -> Option<T>
     (f != 0).then(|| unsafe { std::mem::transmute_copy(&f) })
 }
 
-// ── Enter on the Leave prompt ───────────────────────────────────────────────
-//
-// Esc opens Roblox's "leave the game?" prompt with Leave selected, but the
-// prompt only takes Enter when it was opened with its L shortcut (as Esc,
-// L, Enter on a PC). So Enter right after Esc is sent as L, then Enter a
-// moment later, once the page has bound it.
-
-/// Esc was the last key pressed (no click or other key since).
-static AFTER_ESCAPE: AtomicBool = AtomicBool::new(false);
-/// An Enter held back until the L shortcut has taken effect: when, scancode.
-static HELD_ENTER: Mutex<Option<(Instant, i32)>> = Mutex::new(None);
-
-const KEYCODE_ENTER: i32 = 66;
-const KEYCODE_ESCAPE: i32 = 111;
-const KEYCODE_L: i32 = 40;
-const SCANCODE_L: i32 = 38;
-
-fn pass_key(down: bool, scancode: i32, keycode: i32) {
-    let class = new_class(GL_INTERFACE).as_ptr() as u64;
-    type Key = extern "C" fn(u64, u64, u8, i32, i32, u8);
-    if let Some(f) = input_native::<Key>(GL_INTERFACE, "nativePassKeyEvent") {
-        f(jni::env() as u64, class, down as u8, scancode, keycode, 0);
-    }
-}
-
-/// Send a held-back Enter once its time comes.
-fn send_held_enter() {
-    let mut held = HELD_ENTER.lock().unwrap();
-    if let Some((at, scancode)) = *held {
-        if Instant::now() >= at {
-            *held = None;
-            drop(held);
-            pass_key(true, scancode, KEYCODE_ENTER);
-            pass_key(false, scancode, KEYCODE_ENTER);
-        }
-    }
-}
-
 /// Hand one input event to the engine the way the app's `zj.q` does:
 /// mouse events (source `SOURCE_MOUSE`) go to `NativeInputInterface`'s
 /// mouse calls in dp, and with a hardware keyboard (our Configuration says
@@ -300,9 +261,6 @@ fn send_input(input: &crate::window::Input) {
     let trace = std::env::var_os("RUVAI_TRACE_INPUT").is_some();
     match *input {
         Input::Pointer { action, x, y, action_button, vscroll, .. } => {
-            if action == ACTION_BUTTON_PRESS {
-                AFTER_ESCAPE.store(false, Ordering::Relaxed); // a click may have closed the prompt
-            }
             let class = new_class(INPUT).as_ptr() as u64;
             let (xd, yd) = (x / DENSITY as f32, y / DENSITY as f32);
             let mut last = MOUSE_DP.lock().unwrap();
@@ -375,22 +333,6 @@ fn send_input(input: &crate::window::Input) {
                     edit_text(keycode, unicode, meta);
                 }
                 return;
-            }
-            if keycode == KEYCODE_ENTER && AFTER_ESCAPE.load(Ordering::Relaxed) {
-                // Enter on the prompt Esc opened: L, then Enter (see above).
-                if down {
-                    AFTER_ESCAPE.store(false, Ordering::Relaxed);
-                    pass_key(true, SCANCODE_L, KEYCODE_L);
-                    pass_key(false, SCANCODE_L, KEYCODE_L);
-                    *HELD_ENTER.lock().unwrap() = Some((Instant::now() + Duration::from_millis(250), scancode));
-                }
-                return;
-            }
-            if down {
-                AFTER_ESCAPE.store(keycode == KEYCODE_ESCAPE, Ordering::Relaxed);
-            }
-            if HELD_ENTER.lock().unwrap().is_some() && keycode == KEYCODE_ENTER {
-                return; // its release; the held one is sent whole
             }
             let class = new_class(GL).as_ptr() as u64;
             type Key = extern "C" fn(u64, u64, u8, i32, i32, u8);
@@ -807,7 +749,6 @@ pub fn run(lib: &'static Library, dirs: &Dirs, wait: Duration, window: bool) -> 
             for i in &ev.input {
                 send_input(i);
             }
-            send_held_enter();
             for e in crate::gamepad::poll() {
                 send_pad(&e);
             }

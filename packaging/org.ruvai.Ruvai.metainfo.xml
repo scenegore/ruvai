@@ -19,6 +19,11 @@
     <category>Game</category>
   </categories>
   <releases>
+    <release version="0.1.1" date="2026-12-21">
+      <description>
+        <p>Skies show on desktop graphics cards: Roblox's default sky and sky mods no longer draw black (as in Murder Mystery 2's lobby).</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-21">
       <description>
         <p>First release: Roblox's Android app on Ruvai's own runtime, automatic Roblox updates, mods, emoji sets and window modes.</p>
