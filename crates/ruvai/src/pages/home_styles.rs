@@ -822,33 +822,46 @@ pub(crate) fn game_shelf(ui: &mut Ui, p: &Palette, st: &State, id: &str, heading
     if !hint.is_empty() && width > 520.0 {
         ui.painter().text(egui::pos2(head.left() + hw + 10.0, head.center().y), Align2::LEFT_CENTER, hint, font(11.0), p.mute);
     }
+    let arrow = |k: usize| Rect::from_center_size(egui::pos2(head.right() - 13.0 - k as f32 * 32.0, head.center().y), Vec2::splat(26.0));
+    let arrows = (pages > 1).then(|| arrow(0).union(arrow(1)));
+    ui.add_space(4.0);
+    let shown: Vec<&GameCard> = games.iter().skip(page * n).take(n).collect();
+    let (row, _) = ui.allocate_exact_size(Vec2::new(width, ch), Sense::hover());
+    if let Some(x) = dock(ui, p, st, id, page, &shown, row, Vec2::new(cw, ch), gap, bounds, cur, arrows) {
+        act = Some(x);
+    }
     if pages > 1 {
+        // After the cards and on their layer: magnified art grows up over the
+        // heading and must not cover the arrows or take their clicks.
+        let mut top = ui.new_child(UiBuilder::new().layer_id(dock_layer(ui, id)).max_rect(head));
+        top.set_clip_rect(ui.clip_rect());
         for (k, (icon, dir)) in [(ic::CHEVRON_RIGHT, 1i32), (ic::CHEVRON_LEFT, -1)].into_iter().enumerate() {
-            let br = Rect::from_center_size(egui::pos2(head.right() - 13.0 - k as f32 * 32.0, head.center().y), Vec2::splat(26.0));
+            let br = arrow(k);
             let ok = if dir > 0 { page + 1 < pages } else { page > 0 };
-            let resp = ui.interact(br, ui.scope_id().with((id, "page", k)), if ok { Sense::click() } else { Sense::hover() });
-            ui.painter().circle_filled(br.center(), 13.0, if resp.hovered() && ok { p.hover } else { p.raise });
-            widgets::paint_icon(ui, br, icon, 14.0, if ok { p.fg } else { p.mute.gamma_multiply(0.5) });
+            // A disabled arrow still takes the click, so it can't hit a card.
+            let resp = top.interact(br, ui.scope_id().with((id, "page", k)), Sense::click());
+            top.painter().circle_filled(br.center(), 13.0, if resp.hovered() && ok { p.hover } else { p.raise });
+            widgets::paint_icon(&top, br, icon, 14.0, if ok { p.fg } else { p.mute.gamma_multiply(0.5) });
             if ok && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 page = (page as i32 + dir) as usize;
             }
         }
     }
-    ui.add_space(4.0);
-    let shown: Vec<&GameCard> = games.iter().skip(page * n).take(n).collect();
-    let (row, _) = ui.allocate_exact_size(Vec2::new(width, ch), Sense::hover());
-    if let Some(x) = dock(ui, p, st, id, page, &shown, row, Vec2::new(cw, ch), gap, bounds, cur) {
-        act = Some(x);
-    }
     (act, page)
+}
+
+/// The layer a shelf's cards (and its arrows, over them) are painted on.
+fn dock_layer(ui: &Ui, id: &str) -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, ui.scope_id().with(("dock", id)).with("layer"))
 }
 
 /// macOS Dock-style magnification. Each card scales smoothly with its
 /// distance from the pointer (no on/off threshold, so fast sweeps stay
 /// smooth); the card under the pointer stays put while neighbours spread to
-/// both sides. Cards grow upwards from the row's baseline.
+/// both sides. Cards grow upwards from the row's baseline, except while the
+/// pointer is over `avoid` (the paging arrows).
 #[allow(clippy::too_many_arguments)]
-fn dock(ui: &mut Ui, p: &Palette, st: &State, id: &str, page: usize, games: &[&GameCard], row: Rect, size: Vec2, gap: f32, bounds: Rect, cur: Option<u64>) -> Option<Act> {
+fn dock(ui: &mut Ui, p: &Palette, st: &State, id: &str, page: usize, games: &[&GameCard], row: Rect, size: Vec2, gap: f32, bounds: Rect, cur: Option<u64>, avoid: Option<Rect>) -> Option<Act> {
     const MAX: f32 = 1.55; // biggest scale, right under the pointer
     let ctx = ui.ctx().clone();
     let key = ui.scope_id().with(("dock", id));
@@ -856,7 +869,7 @@ fn dock(ui: &mut Ui, p: &Palette, st: &State, id: &str, page: usize, games: &[&G
     // The band the pointer can magnify from: the row plus the grown height.
     let band = Rect::from_min_max(egui::pos2(row.left() - gap, row.bottom() - size.y * MAX - 8.0), egui::pos2(row.right() + gap, row.bottom() + 4.0));
     let menu = egui::Popup::is_any_open(&ctx);
-    let pointer = ctx.pointer_hover_pos().filter(|pos| band.contains(*pos) && ui.ui_contains_pointer());
+    let pointer = ctx.pointer_hover_pos().filter(|pos| band.contains(*pos) && !avoid.is_some_and(|a| a.contains(*pos)) && ui.ui_contains_pointer());
     // Keep the last position while a card's menu is open, so it doesn't collapse.
     let last: Option<f32> = ctx.data(|d| d.get_temp(key.with("x")));
     let target_x = if menu { last } else { pointer.map(|pos| pos.x) };
@@ -891,8 +904,7 @@ fn dock(ui: &mut Ui, p: &Palette, st: &State, id: &str, page: usize, games: &[&G
     // Paint smallest first so the magnified ones sit on top.
     let mut order: Vec<usize> = (0..games.len()).collect();
     order.sort_by(|a, b| scales[*a].total_cmp(&scales[*b]));
-    let layer = egui::LayerId::new(egui::Order::Middle, key.with("layer"));
-    let mut fg = ui.new_child(UiBuilder::new().layer_id(layer).max_rect(bounds));
+    let mut fg = ui.new_child(UiBuilder::new().layer_id(dock_layer(ui, id)).max_rect(bounds));
     fg.set_clip_rect(bounds.expand(16.0));
     let mut act = None;
     let mut under = None;
