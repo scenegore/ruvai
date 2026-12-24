@@ -978,6 +978,7 @@ fn roblox_card(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
     let p = widgets::pal(ui);
     let installed = roblox_apk::installed();
     let status = roblox_apk::status();
+    let only_on_play = status.only_on_play(installed.as_ref());
     let busy = roblox_apk::busy() || st.roblox_job.is_some();
     if busy {
         ctx.request_repaint_after(std::time::Duration::from_millis(400));
@@ -1014,10 +1015,23 @@ fn roblox_card(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
             let newest = status.latest.as_deref().unwrap_or("?");
             let text = match &installed {
                 Some(i) if roblox_apk::compare(newest, &i.version) == std::cmp::Ordering::Greater => format!("Version {newest} is available (checked {})", widgets::ago_ms(at)),
-                Some(_) => format!("Up to date (checked {}; the mirror's newest is {newest})", widgets::ago_ms(at)),
+                Some(_) if only_on_play.is_some() => format!("The mirror has nothing newer (checked {}; its newest is {newest})", widgets::ago_ms(at)),
+                Some(_) => format!("Up to date (checked {}; the mirror's newest is {newest}, Google Play's {})", widgets::ago_ms(at), status.play.as_deref().unwrap_or("unknown")),
                 None => format!("The mirror's newest is {newest} (checked {})", widgets::ago_ms(at)),
             };
             ui.label(RichText::new(text).size(12.0).color(p.dim));
+        }
+        if let Some(v) = only_on_play.filter(|_| !busy) {
+            ui.add_space(4.0);
+            widgets::notice(
+                ui,
+                format!("Google Play has Roblox {v}, but the mirror doesn't yet. To get it now, download {v} from APKMirror (a build that includes x86_64), then choose Install from file."),
+                false,
+            );
+            ui.add_space(6.0);
+            if btn(ui, Variant::Secondary, None, "Open APKMirror").clicked() {
+                let _ = open::that(roblox_apk::APKMIRROR_PAGE);
+            }
         }
         if let Some(e) = &status.error {
             ui.add_space(4.0);
@@ -1044,7 +1058,10 @@ fn roblox_card(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
                     let had = roblox_apk::installed().is_some();
                     match if had { roblox_apk::check_and_update(&no_progress()).await? } else { Some(roblox_apk::ensure(&no_progress()).await?) } {
                         Some(i) => Ok((format!("Roblox {} installed", i.version), format!("From {}. Your next launch uses it.", i.source))),
-                        None => Ok(("Roblox is up to date".into(), String::new())),
+                        None => Ok(match roblox_apk::status().only_on_play(roblox_apk::installed().as_ref()) {
+                            Some(v) => (format!("Roblox {v} is out"), "The mirror doesn't have it yet, but APKMirror may.".into()),
+                            None => ("Roblox is up to date".into(), String::new()),
+                        }),
                     }
                 }));
             }

@@ -12,6 +12,9 @@
 //!   downloaded and installed in the background (Settings › "Update Roblox
 //!   automatically"). A game that's running keeps the files it started with;
 //!   the next launch uses the new version.
+//!   Google Play's page is asked for its version too: the mirror can trail it,
+//!   and then Settings offers APKMirror's page. That is opened in the browser
+//!   (the site doesn't allow automated downloads) and installed from file.
 //! * Layout: `Roblox/<version>/base.apk` (+ `split_*.apk`), and
 //!   `Roblox/current.json` naming the version to run. The previous version
 //!   is kept so a bad update can be rolled back.
@@ -30,6 +33,9 @@ pub const PACKAGE: &str = "com.roblox.client";
 /// filter only: the signature check is what counts).
 const ROBLOX_CERT_SHA1: &str = "f450e842186fe75cfeb0ad887ea95f8d98383b38";
 const APKPURE_VERSIONS: &str = "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=";
+const PLAY_PAGE: &str = "https://play.google.com/store/apps/details?hl=en&gl=US&id=";
+/// Roblox's builds on APKMirror, for downloading by hand.
+pub const APKMIRROR_PAGE: &str = "https://www.apkmirror.com/apk/roblox-corporation/roblox/";
 /// How often a running Ruvai checks again.
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
@@ -109,6 +115,8 @@ pub struct UpdateStatus {
     pub installing: Option<String>,
     /// The newest version the mirror offers, from the last check.
     pub latest: Option<String>,
+    /// The version on Google Play, from the last check that could read it.
+    pub play: Option<String>,
     pub last_check: Option<i64>,
     pub error: Option<String>,
     /// How the mods fit the installed version (after each install, or
@@ -237,6 +245,30 @@ pub async fn latest() -> Result<Remote> {
     }
     let body = res.bytes().await?;
     parse_apkpure(&body).into_iter().max_by(|a, b| compare(&a.version, &b.version)).context("APKPure didn't list a Roblox x86-64 build")
+}
+
+// ── Google Play's version ───────────────────────────────────────────────────
+
+/// The app's version in its Play page's data: `[[["2.750.2046"]],[[[36]],…`
+/// (version, then target SDK). Reviews name versions too, in another shape.
+fn parse_play(html: &str) -> Option<String> {
+    static VERSION: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#"\[\[\["([0-9]+(?:\.[0-9]+)+)"\]\],\[\[\[[0-9]+\]\]"#).unwrap());
+    Some(VERSION.captures(html)?[1].to_string())
+}
+
+async fn play_version() -> Result<String> {
+    let res = crate::http::DOWNLOAD.get(format!("{PLAY_PAGE}{PACKAGE}")).timeout(std::time::Duration::from_secs(30)).send().await?.error_for_status()?;
+    parse_play(&res.text().await?).context("Google Play's page didn't name a version")
+}
+
+impl UpdateStatus {
+    /// Google Play's version, when it's newer than both the installed one and
+    /// the mirror's (so no update will bring it yet) and wasn't rolled back.
+    pub fn only_on_play(&self, installed: Option<&Installed>) -> Option<&str> {
+        let play = self.play.as_deref()?;
+        let have = [self.latest.as_deref(), installed.map(|i| i.version.as_str()), installed.and_then(|i| i.skip_through.as_deref())];
+        have.into_iter().flatten().all(|v| compare(play, v) == Ordering::Greater).then_some(play)
+    }
 }
 
 // ── Installing ──────────────────────────────────────────────────────────────
@@ -540,11 +572,16 @@ pub async fn ensure(progress: &ProgressFn) -> Result<Installed> {
 /// one the user rolled back from). Returns the new install, if any.
 pub async fn check_and_update(progress: &ProgressFn) -> Result<Option<Installed>> {
     STATUS.lock().checking = true;
-    let r = latest().await;
+    let (r, play) = tokio::join!(latest(), play_version());
     {
         let mut st = STATUS.lock();
         st.checking = false;
         st.last_check = Some(chrono::Utc::now().timestamp_millis());
+        match play {
+            Ok(v) => st.play = Some(v),
+            // Only a hint: updates don't depend on it.
+            Err(e) => tracing::warn!("couldn't read Google Play's Roblox version: {e:#}"),
+        }
         match &r {
             Ok(r) => {
                 st.latest = Some(r.version.clone());
@@ -635,6 +672,35 @@ mod tests {
         assert_eq!(compare("2.749.1427", "2.749.1427"), Ordering::Equal);
         assert_eq!(compare("2.749.999", "2.749.1427"), Ordering::Less);
         assert_eq!(compare("2.750", "2.750.0"), Ordering::Equal);
+    }
+
+    #[test]
+    fn reads_play_version_not_reviews() {
+        let html = r#"x"]]],"2.741.1061",null,null,null,[1,0],null,1],null,[[["2.750.2046"]],[[[36]],[[[26,"8.0"]]]]],null"#;
+        assert_eq!(parse_play(html).as_deref(), Some("2.750.2046"));
+        assert_eq!(parse_play(r#"x"]]],"2.741.1061",null"#), None);
+    }
+
+    #[test]
+    fn play_only_versions() {
+        let inst = |v: &str, skip: Option<&str>| Installed { version: v.into(), code: 1, source: String::new(), installed_at: 0, previous: None, skip_through: skip.map(Into::into) };
+        let st = |play: &str, mirror: Option<&str>| UpdateStatus { play: Some(play.into()), latest: mirror.map(Into::into), ..Default::default() };
+        let old = inst("2.750.1", None);
+        assert_eq!(st("2.751.1", Some("2.749.1")).only_on_play(Some(&old)), Some("2.751.1"));
+        assert_eq!(st("2.751.1", None).only_on_play(None), Some("2.751.1"));
+        // Installed already, on the mirror already, or rolled back from.
+        assert_eq!(st("2.750.1", Some("2.749.1")).only_on_play(Some(&old)), None);
+        assert_eq!(st("2.751.1", Some("2.751.1")).only_on_play(Some(&old)), None);
+        assert_eq!(st("2.751.1", None).only_on_play(Some(&inst("2.750.1", Some("2.751.1")))), None);
+        assert_eq!(UpdateStatus::default().only_on_play(Some(&old)), None);
+    }
+
+    /// `RUVAI_LIVE_PLAY=1` reads the real page.
+    #[tokio::test]
+    async fn live_play_version() {
+        if std::env::var_os("RUVAI_LIVE_PLAY").is_some() {
+            eprintln!("Play: {}, mirror: {}", play_version().await.unwrap(), latest().await.unwrap().version);
+        }
     }
 
     #[test]
