@@ -447,7 +447,7 @@ fn new_trade(st: &mut State, ctx: &egui::Context) {
                 false,
             );
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        widgets::actions(ui, |ui| {
             if let Some((uid, uname)) = &partner {
                 let label = if busy {
                     "Sending…"

@@ -355,7 +355,7 @@ pub fn note_editor(editing: &mut Option<NoteEdit>, ctx: &egui::Context, all_tags
                 .font(widgets::font(12.5)),
         );
         ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        widgets::actions(ui, |ui| {
             if widgets::primary(ui, "Save").clicked() {
                 done = Some(true);
             }

@@ -184,7 +184,7 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
                 }
             });
             ui.add_space(12.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::actions(ui, |ui| {
                 if btn_ex(ui, Variant::Primary, Some(ic::PLAY), &format!("Join with {}", st.picked.len()), !st.picked.is_empty()).clicked() {
                     go = Some(st.picked.clone());
                 }

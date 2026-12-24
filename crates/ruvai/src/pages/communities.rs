@@ -344,7 +344,7 @@ fn payout_dialog(st: &mut State, ctx: &egui::Context, f: &GroupFunds) {
             if too_much {
                 widgets::notice(ui, "That's more than the community has.", true);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::actions(ui, |ui| {
                 if btn_ex(ui, Variant::Primary, None, "Review payout", !st.pay.2.trim().is_empty() && n > 0 && !too_much).clicked() {
                     st.pay.1 = true;
                 }
@@ -359,7 +359,7 @@ fn payout_dialog(st: &mut State, ctx: &egui::Context, f: &GroupFunds) {
                 format!("Send R$ {} from {} to @{}? Payouts can't be undone. Funds left afterwards: {}.", widgets::commas(n), f.name, st.pay.2.trim(), rbx(left)),
                 false,
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::actions(ui, |ui| {
                 let label = if busy { "Sending…".to_string() } else { format!("Send R$ {}", widgets::commas(n)) };
                 if btn_ex(ui, Variant::Primary, None, &label, !busy).clicked() {
                     let (gid, name) = (f.group_id, st.pay.2.trim().to_string());

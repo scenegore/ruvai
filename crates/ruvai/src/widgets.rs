@@ -459,10 +459,18 @@ pub fn modal(ctx: &egui::Context, id: &str, title: &str, wide: bool, add: impl F
             ui.set_width(if wide { 712.0 } else { 392.0 });
             ui.label(semibold(title, 16.0).color(p.fg));
             ui.add_space(8.0);
-            let max = ctx.content_rect().height() * 0.88 - 90.0;
-            egui::ScrollArea::vertical().max_height(max).auto_shrink([false, true]).show(ui, add);
+            let max = (ctx.content_rect().height() * 0.88 - 90.0).max(64.0);
+            // The area only offers last frame's height, so without a minimum a
+            // dialog whose content grows would stay small and scroll instead.
+            egui::ScrollArea::vertical().max_height(max).min_scrolled_height(max).auto_shrink([false, true]).show(ui, add);
         });
     !m.should_close()
+}
+
+/// A dialog's button row, right-aligned. It has a fixed height because a bare
+/// `with_layout` centers in, and so takes up, all the height a modal may use.
+pub fn actions(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), add);
 }
 
 // ── Images ──────────────────────────────────────────────────────────────────
@@ -1107,5 +1115,41 @@ impl Trunc {
         let rect = anchor.anchor_size(pos, galley.size());
         self.0.galley(rect.min, galley, color);
         rect
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Quick Login opens on a one-line spinner, then grows to show the code:
+    /// the dialog has to fit both, button row included.
+    #[test]
+    fn modal_fits_its_content() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut frame_with = |h: f32| {
+            let (mut visible, mut used) = (0.0, 0.0);
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 800.0))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    modal(ui.ctx(), "fit", "Fit", false, |ui| {
+                        ui.allocate_space(Vec2::new(100.0, h));
+                        actions(ui, |ui| {
+                            let _ = btn(ui, Variant::Ghost, None, "Cancel");
+                        });
+                        visible = ui.clip_rect().height();
+                        used = ui.min_rect().height();
+                    });
+                });
+                out.textures_delta.clear();
+            }
+            (visible, used)
+        };
+        for h in [20.0, 300.0, 20.0] {
+            let (visible, used) = frame_with(h);
+            assert!(visible >= used, "{h}: only {visible} of {used} visible");
+            assert!(used < h + 60.0, "{h}: dialog is {used} tall");
+        }
     }
 }

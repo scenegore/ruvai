@@ -1649,7 +1649,7 @@ impl App {
         let open = widgets::modal(ctx, "confirm", "Are you sure?", false, |ui| {
             ui.add(egui::Label::new(RichText::new(&q).size(13.0).color(p.dim)).wrap());
             ui.add_space(12.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::actions(ui, |ui| {
                 if widgets::primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     answer = Some(true);
                 }

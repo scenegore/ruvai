@@ -237,7 +237,7 @@ fn confirm(st: &mut State, ctx: &egui::Context) {
         }
         ui.add(egui::Label::new(RichText::new("Purchases can't be undone. If the price changes before Roblox confirms, nothing is bought.").size(12.0).color(p.mute)).wrap());
         ui.add_space(16.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        widgets::actions(ui, |ui| {
             let label = if busy {
                 "Buying…".to_string()
             } else if i.price == Some(0) {

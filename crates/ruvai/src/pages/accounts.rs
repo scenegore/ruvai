@@ -289,7 +289,7 @@ fn quick_dialog(app: &mut App, st: &mut State, ctx: &egui::Context) {
             Quick::Ended(m) => widgets::notice(ui, m.clone(), false),
             Quick::Error(m) => widgets::notice(ui, m.clone(), true),
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        widgets::actions(ui, |ui| {
             let done = matches!(q, Quick::Done(..));
             if btn(ui, if done { Variant::Primary } else { Variant::Ghost }, None, if done { "Done" } else { "Cancel" }).clicked() {
                 close = true;
@@ -324,7 +324,7 @@ fn cookie_dialog(st: &mut State, ctx: &egui::Context) {
                 .margin(egui::Margin::symmetric(10, 7)),
         );
         ui.add_space(20.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        widgets::actions(ui, |ui| {
             if btn_ex(ui, Variant::Primary, None, "Add account", !st.cookie.trim().is_empty() && st.busy.is_none()).clicked() {
                 let c = std::mem::take(&mut st.cookie);
                 st.msg = None;
@@ -755,7 +755,7 @@ fn list(app: &mut App, st: &mut State, ui: &mut Ui) {
             ui.label(medium("Tags", 12.0));
             widgets::input(ui, tags, "main, trading", f32::INFINITY);
             ui.add_space(16.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            widgets::actions(ui, |ui| {
                 if widgets::primary(ui, "Save").clicked() {
                     done = Some(true);
                 }
