@@ -6,6 +6,7 @@ use crate::app::App;
 use crate::icon_codes as ic;
 use crate::widgets::{self, Variant, btn, btn_ex, card, medium};
 use egui::{RichText, Stroke, Ui, Vec2};
+use ruvai_core::engine::EngineKind;
 use ruvai_core::engine::mods;
 use ruvai_core::paths;
 use ruvai_core::settings::{self, ModGeneratorPrefs, SETTINGS, flag_value_text, parse_flag_value};
@@ -425,6 +426,10 @@ fn fps(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(medium("Frame rate cap", 13.0));
+        if EngineKind::current() == EngineKind::MacOnLinux {
+            ui.add_space(8.0);
+            widgets::warning(ui, "Ruvai Mac: a new account gets this from its second launch. Roblox makes its settings file during the first.");
+        }
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -708,6 +713,7 @@ fn current(e: &Entry, set: &std::collections::BTreeMap<String, serde_json::Value
 fn graphics(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
     let p = widgets::pal(ui);
     let mut pick: Option<(usize, usize)> = None;
+    let mac = EngineKind::current() == EngineKind::MacOnLinux;
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(medium("Performance & graphics flags", 13.0));
@@ -727,6 +733,11 @@ fn graphics(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
                 }
             });
             ui.add(egui::Label::new(RichText::new(e.what).size(12.0).color(p.mute)).wrap());
+            if mac && e.flags.contains(&"FIntFRMDrawDistanceScalePercent") {
+                ui.add_space(6.0);
+                widgets::warning(ui, "Doesn't work with Ruvai Mac: Roblox blocks this flag in its desktop version. While it's set, the graphics quality above isn't applied either. Pick Default here to use that one.");
+                ui.add_space(4.0);
+            }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);

@@ -161,6 +161,19 @@ pub fn notice(ui: &mut Ui, text: impl Into<String>, error: bool) {
     });
 }
 
+/// A note that a setting doesn't do all it says with the client in use.
+pub fn warning(ui: &mut Ui, text: &str) {
+    const AMBER: Color32 = Color32::from_rgb(0xf5, 0xa5, 0x24);
+    egui::Frame::new().fill(AMBER.gamma_multiply(0.10)).stroke(Stroke::new(1.0, AMBER.gamma_multiply(0.45))).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            icon(ui, ic::CIRCLE_ALERT, 14.0, AMBER);
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(pal(ui).fg)).wrap());
+        });
+    });
+}
+
 /// Divider line.
 pub fn line(ui: &mut Ui) {
     let p = pal(ui);

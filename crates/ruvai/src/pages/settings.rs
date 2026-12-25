@@ -882,6 +882,11 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
         if current == EngineKind::Droid {
             toggle_row(ui, false, "Console interface", "Roblox's TV interface, made for playing with a controller.", &mut s.console_ui);
         }
+        if current == EngineKind::MacOnLinux {
+            row(ui, false, "Console interface", "Roblox's TV interface, made for playing with a controller.", |ui| {
+                ui.label(RichText::new("Android version only").size(12.0).color(widgets::pal(ui).mute));
+            });
+        }
         if matches!(current, EngineKind::Droid | EngineKind::MacOnLinux) {
             // Its three options are too wide for the right-hand column.
             let line = ui.cursor();
@@ -893,10 +898,14 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
                 let what = if current == EngineKind::Droid {
                     "How Roblox opens. Borderless and full screen both cover the whole display, top bar included: borderless keeps Alt+Tab and notifications smooth, full screen hands the display to the game for the least delay. F11 switches in game either way."
                 } else {
-                    "How Roblox opens. Borderless and full screen are the same with Ruvai Mac. An account's very first launch opens however Roblox chooses."
+                    "How Roblox opens. Borderless and full screen are the same with Ruvai Mac."
                 };
                 ui.add(egui::Label::new(RichText::new(what).size(12.0).color(widgets::pal(ui).mute)).wrap());
                 ui.add_space(8.0);
+                if current == EngineKind::MacOnLinux {
+                    widgets::warning(ui, "A new account gets this from its second launch: Roblox makes its settings file during the first. In a window, your desktop picks the display.");
+                    ui.add_space(8.0);
+                }
                 const MODES: [(&str, &str); 3] = [("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Full screen")];
                 let mut i = MODES.iter().position(|(id, _)| *id == s.window_mode).unwrap_or(0);
                 let labels: Vec<&str> = MODES.iter().map(|(_, l)| *l).collect();
