@@ -1,23 +1,8 @@
 //! The string and descriptor members of the printf family, rendered as Darwin
-//! renders them; see `sprintf.c` for where that differs from the host.
+//! renders them; see [`crate::render`] for where that differs from the host.
 
+use crate::render;
 use std::ffi::{VaList, c_char, c_int};
-
-unsafe extern "C" {
-    pub(crate) fn rosemary_vasprintf(
-        out: *mut *mut c_char,
-        format: *const c_char,
-        ap: VaList,
-    ) -> c_int;
-    pub(crate) fn rosemary_vsnprintf(
-        buffer: *mut c_char,
-        size: usize,
-        format: *const c_char,
-        ap: VaList,
-    ) -> c_int;
-    fn rosemary_vsprintf(buffer: *mut c_char, format: *const c_char, ap: VaList) -> c_int;
-    fn rosemary_vdprintf(fd: c_int, format: *const c_char, ap: VaList) -> c_int;
-}
 
 /// `vasprintf`, with the result **moved into the guest's allocator**.
 ///
@@ -39,7 +24,7 @@ pub(crate) unsafe fn vasprintf_into_guest(
     }
     let mut host: *mut c_char = std::ptr::null_mut();
     // SAFETY: a live `char *` slot, and the caller's format and arguments.
-    let written = unsafe { rosemary_vasprintf(&raw mut host, format, ap) };
+    let written = unsafe { render::vasprintf(&raw mut host, format, ap) };
     if written < 0 || host.is_null() {
         return -1;
     }
@@ -85,7 +70,7 @@ crate::va_list! {
 /// `buffer` holds the rendering, and the arguments match `format`.
 pub unsafe extern "C" fn vsprintf(buffer: *mut c_char, format: *const c_char, ap: VaList) -> c_int {
     // SAFETY: the caller's obligations.
-    unsafe { rosemary_vsprintf(buffer, format, ap) }
+    unsafe { render::vsprintf(buffer, format, ap) }
 }
 
 /// `int vsnprintf(char *, size_t, const char *, va_list)`
@@ -100,7 +85,7 @@ pub unsafe extern "C" fn vsnprintf(
     ap: VaList,
 ) -> c_int {
     // SAFETY: the caller's obligations.
-    unsafe { rosemary_vsnprintf(buffer, size, format, ap) }
+    unsafe { render::vsnprintf(buffer, size, format, ap) }
 }
 
 /// `int vasprintf(char **, const char *, va_list)`
@@ -120,7 +105,7 @@ unsafe extern "C" fn vasprintf(out: *mut *mut c_char, format: *const c_char, ap:
 /// The arguments match `format`.
 unsafe extern "C" fn vdprintf(fd: c_int, format: *const c_char, ap: VaList) -> c_int {
     // SAFETY: the caller's obligations.
-    unsafe { rosemary_vdprintf(fd, format, ap) }
+    unsafe { render::vdprintf(fd, format, ap) }
 }
 
 exports::exports! {

@@ -1894,7 +1894,7 @@ fn global_lookup(name: &str, mangled: &str) -> Option<u64> {
         return Some(addr);
     }
 
-    // What only a `dlsym` reaches: OpenGL's driver half and OpenAL, which are
+    // What only a `dlsym` reaches: OpenGL's driver half, which is
     // published lazily rather than enumerated, and the host OpenGL functions
     // this runtime answers instead.
     if let Some(addr) = crate::frameworks::symbol(name).or_else(|| crate::gl::host_override(name)) {

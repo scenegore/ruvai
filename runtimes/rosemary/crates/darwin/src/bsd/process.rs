@@ -22,7 +22,7 @@ unsafe fn title(fmt: *const c_char, ap: VaList) -> Option<CString> {
 
     let mut rendered: *mut c_char = std::ptr::null_mut();
     // SAFETY: a live `char *` slot, and the caller's format and arguments.
-    let written = unsafe { crate::sprintf::rosemary_vasprintf(&raw mut rendered, fmt, ap) };
+    let written = unsafe { crate::render::vasprintf(&raw mut rendered, fmt, ap) };
     if written < 0 || rendered.is_null() {
         return None;
     }

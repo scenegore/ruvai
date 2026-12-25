@@ -15,14 +15,10 @@ Microlift). Rosemary picks `native` automatically when a matching slice exists.
 
 ## Build, test, and run
 
-Run the commands below with `nix develop --command ...` on NixOS hosts.
-
 ```sh
 cargo build --release --bin rosemary                                  # optimized driver
 cargo run --release --bin rosemary -- run --emulated <mach-o> [args]  # run a guest through the lifter explicitly
 cargo run --release --bin rosemary -- run --native <mach-o> [args]
-nix build .#rosemary-aarch64-darwin                                   # cross-compile for Apple silicon on Linux (docs/sdk.md)
-nix build .#rosemary-x86_64-darwin                                    # cross-compile for Intel Macs on Linux
 cargo test --release                                                  # full workspace test suite
 cargo test --release --test objc -- msgsend                           # one integration-test target + filter
 cargo check -p machish --no-default-features                          # verify the loader stays no_std
@@ -30,16 +26,13 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-`tools/linux-sync.sh` builds and runs the project in its configured Debian container; read its header before first
-use (`--vendor` on the first run or after dependency changes).
-
 Debug builds are fine, and useful for iteration, when running a *native* guest with a host-matching slice — their
 extra checks have caught real bugs. Avoid debug builds whenever emulation is in play (no native slice for the host
 CPU), since that path is already slow and debug makes it much worse. Use release builds to judge performance.
 
-Rust 2024 edition, requires Rust 1.99+. Microlift and Microlift-Wasmtime are Git dependencies, so the build
+Rust 2024 edition, requires Rust 1.100+. Microlift and Microlift-Wasmtime are Git dependencies, so the build
 environment needs network access to fetch them. On Debian-based Linux, install `build-essential pkg-config
-libcurl4-openssl-dev zlib1g-dev libsdl3-dev libglu1-mesa libxkbcommon-dev` first. On macOS, install the Xcode command-line tools,
+libcurl4-openssl-dev zlib1g-dev libglu1-mesa libxkbcommon-dev` first. On macOS, install the Xcode command-line tools,
 SDL3 and pkg-config.
 
 Runtime environment variables (`ROSEMARY_OBJC`, `ROSEMARY_BUNDLED`, `ROSEMARY_STRICT_IMPORTS`, etc.) are documented

@@ -64,7 +64,7 @@ unsafe fn emit(
     let n = {
         let _locale = InLocale::new(loc);
         // SAFETY: the caller's format and arguments.
-        unsafe { crate::sprintf::rosemary_vasprintf(&mut out, format, ap) }
+        unsafe { crate::render::vasprintf(&mut out, format, ap) }
     };
     if n < 0 {
         return -1;

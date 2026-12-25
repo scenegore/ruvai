@@ -12,9 +12,7 @@ use std::ffi::{VaList, c_char, c_int};
 unsafe extern "C" fn vsyslog(priority: c_int, format: *const c_char, ap: VaList) {
     let mut text: *mut c_char = std::ptr::null_mut();
     // SAFETY: a live `char *` slot, and the caller's format and arguments.
-    if unsafe { crate::sprintf::rosemary_vasprintf(&raw mut text, format, ap) } < 0
-        || text.is_null()
-    {
+    if unsafe { crate::render::vasprintf(&raw mut text, format, ap) } < 0 || text.is_null() {
         return;
     }
     // SAFETY: a constant format consuming the one NUL-terminated string, which this

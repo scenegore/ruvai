@@ -1390,12 +1390,80 @@ unsafe extern "C" fn testcancel() {
     };
 }
 
-unsafe extern "C" {
-    fn rosemary_with_cleanup(
-        body: unsafe extern "C" fn(),
-        cleanup: unsafe extern "C" fn(*mut libc::c_void),
+/// `body`, with `cleanup(arg)` to run if the thread is cancelled or exits in it:
+/// what C's `pthread_cleanup_push` and `pop` do around a call.
+///
+/// # Safety
+///
+/// `cleanup` may be called with `arg` while this runs.
+#[cfg(target_os = "linux")]
+#[inline(never)]
+unsafe extern "C" fn rosemary_with_cleanup(
+    body: unsafe extern "C" fn(),
+    cleanup: unsafe extern "C" fn(*mut libc::c_void),
+    arg: *mut libc::c_void,
+) {
+    /// glibc's `struct _pthread_cleanup_buffer`.
+    #[repr(C)]
+    struct Buffer {
+        routine: Option<unsafe extern "C" fn(*mut libc::c_void)>,
         arg: *mut libc::c_void,
-    );
+        cancel_type: libc::c_int,
+        previous: *mut Buffer,
+    }
+    unsafe extern "C" {
+        fn _pthread_cleanup_push(
+            buffer: *mut Buffer,
+            routine: unsafe extern "C" fn(*mut libc::c_void),
+            arg: *mut libc::c_void,
+        );
+        fn _pthread_cleanup_pop(buffer: *mut Buffer, execute: libc::c_int);
+    }
+    let mut buffer = Buffer {
+        routine: None,
+        arg: core::ptr::null_mut(),
+        cancel_type: 0,
+        previous: core::ptr::null_mut(),
+    };
+    // SAFETY: the buffer is in this frame, which `body` returns to unless the
+    // thread ends, and it's taken off again before the frame goes.
+    unsafe {
+        _pthread_cleanup_push(&raw mut buffer, cleanup, arg);
+        body();
+        _pthread_cleanup_pop(&raw mut buffer, 0);
+    }
+}
+
+/// As on Linux, with FreeBSD's functions.
+///
+/// # Safety
+///
+/// `cleanup` may be called with `arg` while this runs.
+#[cfg(target_os = "freebsd")]
+#[inline(never)]
+unsafe extern "C" fn rosemary_with_cleanup(
+    body: unsafe extern "C" fn(),
+    cleanup: unsafe extern "C" fn(*mut libc::c_void),
+    arg: *mut libc::c_void,
+) {
+    unsafe extern "C" {
+        fn __pthread_cleanup_push_imp(
+            routine: unsafe extern "C" fn(*mut libc::c_void),
+            arg: *mut libc::c_void,
+            info: *mut [usize; 8],
+        );
+        fn __pthread_cleanup_pop_imp(execute: libc::c_int);
+    }
+    let mut info = [0usize; 8];
+    // SAFETY: as on Linux.
+    unsafe {
+        __pthread_cleanup_push_imp(cleanup, arg, &raw mut info);
+        body();
+        __pthread_cleanup_pop_imp(0);
+    }
+}
+
+unsafe extern "C" {
     fn pthread_testcancel();
     fn pthread_getconcurrency() -> libc::c_int;
     fn pthread_setconcurrency(new_level: libc::c_int) -> libc::c_int;

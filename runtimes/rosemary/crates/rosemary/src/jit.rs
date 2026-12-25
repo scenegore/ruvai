@@ -20,7 +20,7 @@ mod tests_aarch64;
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod tso;
 
-/// Lift executable x86 code with the same memory model for the JIT, AOT and liftdump.
+/// Lift executable x86 code with the same memory model for the JIT and AOT.
 pub fn lift_region(
     bytes: &[u8],
     ip: u64,

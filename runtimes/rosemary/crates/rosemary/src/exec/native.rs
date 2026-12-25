@@ -181,7 +181,6 @@ impl Native {
         let libc_lookup = crate::dyld::native_libc_provider();
         let steam = crate::steam::provider();
         let opengl = crate::gl::provider();
-        let openal = crate::openal::provider();
         let mut providers: Vec<&dyn SymbolProvider> = match crate::frameworks::using_builtin() {
             true => vec![
                 &eager,
@@ -192,7 +191,6 @@ impl Native {
                 &dyld,
                 &steam,
                 &opengl,
-                &openal,
             ],
             false => vec![&eager, &runtime, &platform, &libc_lookup, &steam],
         };

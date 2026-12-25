@@ -1,6 +1,7 @@
 use std::ffi::{VaList, c_char, c_int};
 
-use crate::sprintf::{rosemary_vsnprintf, vasprintf_into_guest};
+use crate::render;
+use crate::sprintf::vasprintf_into_guest;
 
 /// `int vsnprintf_l(char *, size_t, locale_t, const char *, va_list)`
 ///
@@ -17,7 +18,7 @@ unsafe extern "C" fn vsnprintf_l(
 ) -> c_int {
     let _switched = crate::xlocale::switch(locale);
     // SAFETY: the caller's buffer, format and arguments.
-    unsafe { rosemary_vsnprintf(buffer, size, format, ap) }
+    unsafe { render::vsnprintf(buffer, size, format, ap) }
 }
 
 /// `int vasprintf_l(char **, locale_t, const char *, va_list)`

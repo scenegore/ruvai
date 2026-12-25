@@ -96,6 +96,7 @@ pub mod progname;
 pub mod pthread;
 pub mod random;
 pub mod regex;
+mod render;
 pub mod rlimit;
 pub mod rosemary;
 pub mod sandbox;

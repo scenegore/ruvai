@@ -585,26 +585,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "capstone"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "015ef5d5ca1743e3f94af9509ba6bd2886523cfee46e48d15c2ef5216fd4ac9a"
-dependencies = [
- "capstone-sys",
- "libc",
-]
-
-[[package]]
-name = "capstone-sys"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2267cb8d16a1e4197863ec4284ffd1aec26fe7e57c58af46b02590a0235809a0"
-dependencies = [
- "cc",
- "libc",
-]
-
-[[package]]
 name = "cast5"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1173,14 +1153,12 @@ dependencies = [
  "backtrace",
  "blowfish",
  "cast5",
- "cc",
  "cipher",
  "des",
  "exports",
  "fancy-regex",
  "getrandom 0.3.4",
  "libc",
- "libffi",
  "libm",
  "libmimalloc-sys",
  "machish",
@@ -2230,25 +2208,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "libffi"
-version = "5.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35c640a983039b35eb10c3123f10c3747f644118421102bb7eedf7366e941034"
-dependencies = [
- "libc",
- "libffi-sys",
-]
-
-[[package]]
-name = "libffi-sys"
-version = "4.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "319a4103987f73e2c7416271ccd709713b59725e32e4c5fef6acdfa3a4bc733c"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2423,7 +2382,6 @@ name = "microlift"
 version = "0.1.0"
 source = "git+https://github.com/microlift/microlift?rev=3ae943b61084b51adfe29f55f5c0c75fc823a84d#3ae943b61084b51adfe29f55f5c0c75fc823a84d"
 dependencies = [
- "capstone",
  "cranelift",
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2603,17 +2561,6 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
-
-[[package]]
-name = "openal"
-version = "0.6.1-quadra.3"
-dependencies = [
- "cc",
- "darwin",
- "exports",
- "pkg-config",
- "sdl3",
-]
 
 [[package]]
 name = "opencl"
@@ -3069,7 +3016,6 @@ dependencies = [
  "mimalloc",
  "network",
  "objc",
- "openal",
  "opencl",
  "opengl",
  "prefix",

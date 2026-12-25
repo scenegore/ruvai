@@ -96,8 +96,7 @@ pub(crate) fn takes(raw: &crate::Event) -> bool {
                 let taken = (menu.key)(key, down, mods);
                 if taken && down && mods & 6 == 0 {
                     // Letters only: SDL's codes for other keys have bit 30.
-                    let c = video::key_from_scancode(scancode, held)
-                        .filter(|c| c & (1 << 30) == 0);
+                    let c = video::key_from_scancode(scancode, held).filter(|c| c & (1 << 30) == 0);
                     (menu.text)(c.unwrap_or(0));
                 }
                 taken

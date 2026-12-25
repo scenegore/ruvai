@@ -1,7 +1,5 @@
 fn main() {
-    println!("cargo:rerun-if-changed=src/fortify.c");
-    println!("cargo:rerun-if-changed=src/pthread/cleanup.c");
-    println!("cargo:rerun-if-changed=src/sprintf.c");
+    println!("cargo:rerun-if-changed=build.rs");
 
     // Hosts where Rosemary puts the Darwin TSD array in the register Darwin code
     // reads it from, beside the host's own thread pointer: `%gs` on x86-64, and
@@ -15,10 +13,4 @@ fn main() {
     ) {
         println!("cargo::rustc-cfg=installs_tsd_register");
     }
-
-    cc::Build::new()
-        .file("src/fortify.c")
-        .file("src/pthread/cleanup.c")
-        .file("src/sprintf.c")
-        .compile("libdarwin.a");
 }

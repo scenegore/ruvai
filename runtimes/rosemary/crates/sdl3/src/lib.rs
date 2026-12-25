@@ -2737,6 +2737,39 @@ pub mod video {
         }
     }
 
+    /// `SDL_VIDEO_DISPLAY_PRIORITY` names the display, as the launcher sets it.
+    #[test]
+    #[ignore = "opens a full-screen window on a real Wayland desktop"]
+    fn a_window_goes_full_screen_on_the_main_display() {
+        assert!(init_video());
+        assert!(is_wayland(), "required Wayland video driver");
+        let main = primary_display();
+        let bounds = display_bounds(main).expect("a display has bounds");
+        assert_eq!((bounds.x, bounds.y), (0, 0));
+        let settle = || {
+            for _ in 0..60 {
+                while poll().is_some() {}
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        for shown_first in [false, true] {
+            let window = create_window(c"display test", 640, 480, flags::HIDDEN).expect("a window");
+            // Wayland refuses, but a guest always asks.
+            set_window_position(window, 100, 100);
+            if shown_first {
+                show_window(window);
+                settle();
+            }
+            set_window_fullscreen(window, true);
+            show_window(window);
+            settle();
+            let at = display_for_window(window).and_then(display_name);
+            assert_eq!(at, display_name(main), "shown first: {shown_first}");
+            assert_eq!(window_position(window), Some((0, 0)));
+            destroy_window(window);
+        }
+    }
+
     pub fn init_video() -> bool {
         let mut up = VIDEO_UP.lock().unwrap_or_else(|e| e.into_inner());
         if !*up {
@@ -4434,7 +4467,26 @@ pub mod video {
         let f = api()?.SDL_GetWindowPosition?;
         let (mut x, mut y) = (0, 0);
         // SAFETY: a window and two writable ints.
-        unsafe { f(window, &mut x, &mut y) }.then_some((x, y))
+        if !unsafe { f(window, &mut x, &mut y) } {
+            return None;
+        }
+        let (left, top) = window_origin(window);
+        Some((x - left, y - top))
+    }
+
+    /// Where the primary display is in SDL's coordinates. A Mac's is always at
+    /// the origin, so every desktop position here is measured from it.
+    fn desktop_origin() -> (i32, i32) {
+        native_display_bounds(primary_display()).map_or((0, 0), |b| (b.x, b.y))
+    }
+
+    /// What `window`'s position is measured from in SDL's coordinates, beyond
+    /// what a popup's parent already accounts for.
+    fn window_origin(window: Window) -> (i32, i32) {
+        match window_parent(window).is_null() {
+            true => desktop_origin(),
+            false => (0, 0),
+        }
     }
 
     pub fn set_window_position(window: Window, x: i32, y: i32) -> bool {
@@ -4444,8 +4496,9 @@ pub mod video {
                 let Some(f) = api().and_then(|a| a.SDL_SetWindowPosition) else {
                     return false;
                 };
+                let (left, top) = window_origin(window);
                 // SAFETY: a window this crate created.
-                unsafe { f(window, x, y) }
+                unsafe { f(window, x + left, y + top) }
             }
         };
         resample_presentation_window(window);
@@ -5041,7 +5094,12 @@ pub mod video {
         if let Some(bounds) = crate::desktop::bounds() {
             return Some(bounds);
         }
-        native_display_bounds(display)
+        let (left, top) = desktop_origin();
+        native_display_bounds(display).map(|b| Rect {
+            x: b.x - left,
+            y: b.y - top,
+            ..b
+        })
     }
 
     /// The host's display, whatever the desktop is.
@@ -5060,7 +5118,13 @@ pub mod video {
         let f = api()?.SDL_GetDisplayUsableBounds?;
         let mut rect = Rect::default();
         // SAFETY: a display id and a writable rect.
-        unsafe { f(display, &mut rect) }.then_some(rect)
+        if !unsafe { f(display, &mut rect) } {
+            return None;
+        }
+        let (left, top) = desktop_origin();
+        rect.x -= left;
+        rect.y -= top;
+        Some(rect)
     }
 
     /// As [`window_pixel_density`], for a display with no window on it.
@@ -6023,7 +6087,8 @@ pub mod video {
         let (mut x, mut y) = (0.0, 0.0);
         // SAFETY: two writable floats.
         let buttons = unsafe { f(&mut x, &mut y) };
-        Some((x, y, buttons))
+        let (left, top) = desktop_origin();
+        Some((x - left as f32, y - top as f32, buttons))
     }
 
     /// The pointer in the focused window's coordinates, and held buttons.
@@ -6045,8 +6110,9 @@ pub mod video {
         let Some(f) = api().and_then(|a| a.SDL_WarpMouseGlobal) else {
             return false;
         };
+        let (left, top) = desktop_origin();
         // SAFETY: two coordinates.
-        unsafe { f(x, y) }
+        unsafe { f(x + left as f32, y + top as f32) }
     }
 
     /// Move the cursor to a window-relative point.

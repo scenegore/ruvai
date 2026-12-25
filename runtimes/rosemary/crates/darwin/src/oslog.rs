@@ -412,7 +412,7 @@ unsafe extern "C" fn os_log_internal_v(
     let mut text: *mut c_char = std::ptr::null_mut();
     // SAFETY: a live slot, a NUL-terminated format, and the caller's arguments,
     // which consume it as they did the original.
-    if unsafe { crate::sprintf::rosemary_vasprintf(&raw mut text, plain.as_ptr().cast(), ap) } < 0
+    if unsafe { crate::render::vasprintf(&raw mut text, plain.as_ptr().cast(), ap) } < 0
         || text.is_null()
     {
         return;

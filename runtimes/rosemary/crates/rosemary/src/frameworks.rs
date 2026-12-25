@@ -548,7 +548,6 @@ fn register_dlopen_names() {
         );
     }
     register_opengl_framework();
-    register_openal_framework();
     register_system_libraries();
 }
 
@@ -625,25 +624,6 @@ fn register_opengl_framework() {
         Links {
             reexports: &[opengl::LIBGLU],
             dependencies: &[framework!("CoreFoundation"), framework!("IOKit"), LIBSYSTEM],
-        },
-    );
-}
-
-fn register_openal_framework() {
-    if !crate::openal::interposed() {
-        return;
-    }
-    crate::dyld::register_synthetic(
-        crate::openal::INSTALL_PATHS,
-        crate::openal::symbol,
-        Links {
-            reexports: &[],
-            dependencies: &[
-                framework!("CoreAudio"),
-                framework!("AudioToolbox"),
-                framework!("CoreFoundation"),
-                LIBSYSTEM,
-            ],
         },
     );
 }
@@ -1043,7 +1023,6 @@ pub fn symbol(name: &str) -> Option<u64> {
         // OpenGL, whose driver half is reached by `dlsym` rather than
         // enumerated - see `crate::gl`, which publishes it lazily.
         .or_else(|| crate::gl::symbol(name))
-        .or_else(|| crate::openal::symbol(name))
 }
 
 /// What `dlsym` on the framework at `row` answers: its functions, and then its

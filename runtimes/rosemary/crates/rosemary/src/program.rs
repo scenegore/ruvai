@@ -645,8 +645,6 @@ pub(crate) struct HostProviders {
     /// OpenGL, on the GL library SDL made the context against rather than on
     /// whichever one the host loader has. See [`crate::gl`].
     opengl: machish::resolve::LazyDylib,
-    /// OpenAL, as MojoAL over SDL3. See [`crate::openal`].
-    openal: machish::resolve::LazyDylib,
     eager: machish::resolve::SyntheticDylib,
     /// What only lifted code is given. See [`crate::shims::ldt`].
     emulation: machish::resolve::SyntheticDylib,
@@ -692,7 +690,6 @@ impl HostProviders {
             base_reexports: crate::frameworks::base_reexports(),
             dyld: crate::dyld::provider(),
             steam: crate::steam::provider(),
-            openal: crate::openal::provider(),
             opengl: crate::gl::provider(),
             eager: eager_binding_shims(),
             emulation: crate::shims::ldt::emulation_provider(),
@@ -719,7 +716,6 @@ impl HostProviders {
         providers.push(&self.dyld);
         providers.push(&self.steam);
         providers.push(&self.opengl);
-        providers.push(&self.openal);
         providers.push(&self.eager);
         providers.push(&self.emulation);
         // Last, and only when the host's own libraries are allowed to answer at

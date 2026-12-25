@@ -80,7 +80,6 @@ pub mod objcexc;
 
 /// `OpenGL.framework` in the link chains; the framework is the `opengl` crate.
 pub mod gl;
-pub mod openal;
 
 /// Subsystems that exist because macOS does.
 ///

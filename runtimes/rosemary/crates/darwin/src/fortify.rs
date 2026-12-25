@@ -127,28 +127,51 @@ unsafe extern "C" fn strlcat_chk(
     dst_len + src_len
 }
 
-unsafe extern "C" {
-    fn rosemary_vsprintf_chk(
-        s: *mut c_char,
-        flags: c_int,
-        slen: size_t,
-        format: *const c_char,
-        ap: std::ffi::VaList,
-    ) -> c_int;
-    fn rosemary_vsnprintf_chk(
-        s: *mut c_char,
-        maxlen: size_t,
-        flags: c_int,
-        slen: size_t,
-        format: *const c_char,
-        ap: std::ffi::VaList,
-    ) -> c_int;
+/// The buffer is smaller than what was, or may be, written to it.
+fn overflowed(what: &str) -> ! {
+    eprintln!("rosemary: stack check failed: {what}");
+    std::process::abort();
+}
+
+unsafe extern "C" fn vsprintf_chk(
+    s: *mut c_char,
+    _flags: c_int,
+    slen: size_t,
+    format: *const c_char,
+    ap: std::ffi::VaList,
+) -> c_int {
+    // No size was known to the compiler.
+    if slen > c_int::MAX as size_t {
+        // SAFETY: the caller's obligations.
+        return unsafe { crate::render::vsprintf(s, format, ap) };
+    }
+    // SAFETY: the caller states `s` holds `slen` bytes.
+    let done = unsafe { crate::render::vsnprintf(s, slen, format, ap) };
+    if done >= 0 && done as size_t >= slen {
+        overflowed("done >= 0 && (size_t)done >= slen");
+    }
+    done
+}
+
+unsafe extern "C" fn vsnprintf_chk(
+    s: *mut c_char,
+    maxlen: size_t,
+    _flags: c_int,
+    slen: size_t,
+    format: *const c_char,
+    ap: std::ffi::VaList,
+) -> c_int {
+    if slen < maxlen {
+        overflowed("slen < maxlen");
+    }
+    // SAFETY: the caller's obligations.
+    unsafe { crate::render::vsnprintf(s, maxlen, format, ap) }
 }
 
 crate::variadic! {
     /// `int __sprintf_chk(char *, int, size_t, const char *, ...)`
     fn sprintf_chk(s: *mut c_char, flags: c_int, slen: size_t, format: *const c_char) -> c_int
-        => rosemary_vsprintf_chk;
+        => vsprintf_chk;
     /// `int __snprintf_chk(char *, size_t, int, size_t, const char *, ...)`
     fn snprintf_chk(
         s: *mut c_char,
@@ -156,12 +179,12 @@ crate::variadic! {
         flags: c_int,
         slen: size_t,
         format: *const c_char,
-    ) -> c_int => rosemary_vsnprintf_chk;
+    ) -> c_int => vsnprintf_chk;
 }
 
 crate::va_list! {
-    darwin_vsprintf_chk = rosemary_vsprintf_chk, 4;
-    darwin_vsnprintf_chk = rosemary_vsnprintf_chk, 5;
+    darwin_vsprintf_chk = vsprintf_chk, 4;
+    darwin_vsnprintf_chk = vsnprintf_chk, 5;
 }
 
 exports::exports! {
