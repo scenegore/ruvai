@@ -16,7 +16,10 @@ pub struct Shot {
 pub fn dirs() -> Vec<PathBuf> {
     let home = crate::paths::host_home();
     let pictures = std::env::var("XDG_PICTURES_DIR").map(PathBuf::from).unwrap_or_else(|_| home.join("Pictures"));
-    let c = vec![pictures.join("Roblox"), crate::paths::screenshots()];
+    let mut c = vec![pictures.join("Roblox"), crate::paths::screenshots()];
+    // Ruvai Mac: each account's game has a home folder of its own.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    c.extend(crate::engine::macrun::pictures());
     c.into_iter().filter(|d| d.is_dir()).collect()
 }
 

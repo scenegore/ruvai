@@ -1245,9 +1245,13 @@ fn edid_name(e: &[u8]) -> Option<String> {
 /// The display the game opens on: `RUVAI_DISPLAY` (an output name, from
 /// Ruvai's settings) if it's lit, else the primary one.
 fn target_monitor() -> Option<Monitor> {
-    let all = monitors();
-    let want = std::env::var("RUVAI_DISPLAY").unwrap_or_default();
-    all.iter().find(|m| !want.is_empty() && m.name == want).or(all.first()).cloned()
+    pick_monitor(&monitors(), &std::env::var("RUVAI_DISPLAY").unwrap_or_default()).cloned()
+}
+
+/// The display called `want` if it's lit, else the primary one, which
+/// [`monitors`] puts first.
+pub fn pick_monitor<'a>(all: &'a [Monitor], want: &str) -> Option<&'a Monitor> {
+    all.iter().find(|m| !want.is_empty() && m.name == want).or(all.first())
 }
 
 /// The refresh rate of the monitor the window is on, and the rates that

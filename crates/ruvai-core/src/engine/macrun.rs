@@ -68,6 +68,12 @@ pub fn log_dir(prefix: &Path) -> PathBuf {
     guest_home(prefix).join("Library/Logs/Roblox")
 }
 
+/// Where the game saves screenshots, for each account.
+pub fn pictures() -> Vec<PathBuf> {
+    let all = std::fs::read_dir(paths::mac_profiles()).into_iter().flatten().flatten();
+    all.map(|e| guest_home(&e.path()).join("Pictures/Roblox")).collect()
+}
+
 /// How the guest sees a file of the host.
 fn guest_path(host: &Path) -> PathBuf {
     Path::new("/Volumes/Host").join(host.strip_prefix("/").unwrap_or(host))
@@ -236,21 +242,30 @@ fn keep_channel_live(prefix: &Path) {
 
 // ── Frame rate ──────────────────────────────────────────────────────────────
 
-/// The value of Roblox's own "Maximum frame rate" in its settings file, with
-/// where it stands. -1 is Roblox's default, which is 60.
-fn framerate_cap(xml: &str) -> Option<(std::ops::Range<usize>, i64)> {
-    const OPEN: &str = "<int name=\"FramerateCap\">";
-    let start = xml.find(OPEN)? + OPEN.len();
-    let end = start + xml[start..].find("</int>")?;
-    Some((start..end, xml[start..end].trim().parse().ok()?))
+/// Where a value stands in Roblox's settings file.
+fn setting(xml: &str, kind: &str, name: &str) -> Option<std::ops::Range<usize>> {
+    let open = format!("<{kind} name=\"{name}\">");
+    let start = xml.find(&open)? + open.len();
+    let end = start + xml[start..].find(&format!("</{kind}>"))?;
+    Some(start..end)
 }
 
-/// Give Roblox Ruvai's frame rate cap. The desktop client ignores the
-/// FastFlag for it, so it goes in the settings file, which Roblox writes on
-/// its first run in a prefix (until then there's nothing to change). With no
-/// cap set in Ruvai, a choice made in the game's own menu is left alone; only
-/// a cap Ruvai wrote is taken back.
-fn apply_fps_cap(prefix: &Path, cap: u32) -> Result<()> {
+/// Roblox's own "Maximum frame rate" for Ruvai's cap, given what it is now
+/// and what Ruvai last wrote. -1 is Roblox's default, which is 60. With no cap
+/// set in Ruvai, a choice made in the game's own menu is left alone; only a
+/// cap Ruvai wrote is taken back.
+fn framerate(cap: u32, now: i64, wrote: Option<i64>) -> i64 {
+    match cap {
+        0 if wrote == Some(now) => -1,
+        0 => now,
+        n => n as i64,
+    }
+}
+
+/// Give Roblox Ruvai's frame rate cap and window mode. The desktop client
+/// takes neither from outside, so they go in its settings file, which it
+/// writes on its first run in a prefix (until then there's nothing to change).
+fn apply_game_settings(prefix: &Path, cap: u32, window_mode: &str) -> Result<()> {
     let dir = guest_home(prefix).join("Library/Roblox");
     let ours = prefix.join("ruvai-fps-cap");
     let file = std::fs::read_dir(&dir)
@@ -264,28 +279,41 @@ fn apply_fps_cap(prefix: &Path, cap: u32) -> Result<()> {
         })
         .max();
     let Some((_, file)) = file else { return Ok(()) };
-    let xml = std::fs::read_to_string(&file)?;
-    let Some((range, now)) = framerate_cap(&xml) else { return Ok(()) };
-    let wrote: Option<i64> = std::fs::read_to_string(&ours).ok().and_then(|t| t.trim().parse().ok());
-    let want = match cap {
-        0 if wrote == Some(now) => -1,
-        0 => now,
-        n => n as i64,
-    };
-    if want != now {
-        let mut new = xml;
-        new.replace_range(range, &want.to_string());
+    let old = std::fs::read_to_string(&file)?;
+    let mut xml = old.clone();
+    let rate = setting(&xml, "int", "FramerateCap").and_then(|r| Some((r.clone(), xml[r].trim().parse::<i64>().ok()?)));
+    let mut capped = None;
+    if let Some((range, now)) = rate {
+        let wrote = std::fs::read_to_string(&ours).ok().and_then(|t| t.trim().parse().ok());
+        let want = framerate(cap, now, wrote);
+        xml.replace_range(range, &want.to_string());
+        capped = Some(want);
+    }
+    // Wayland has one way to cover the screen, so borderless is full screen.
+    if let Some(range) = setting(&xml, "bool", "Fullscreen") {
+        xml.replace_range(range, if window_mode == "windowed" { "false" } else { "true" });
+    }
+    if xml != old {
         // Whole or not at all: this file holds every setting of the game.
         let tmp = file.with_extension("xml.ruvai");
-        std::fs::write(&tmp, new)?;
+        std::fs::write(&tmp, xml)?;
         std::fs::rename(&tmp, &file)?;
     }
-    if cap == 0 {
-        let _ = std::fs::remove_file(ours);
-    } else {
-        std::fs::write(ours, want.to_string())?;
+    match capped {
+        Some(want) if cap != 0 => std::fs::write(ours, want.to_string())?,
+        Some(_) => drop(std::fs::remove_file(ours)),
+        None => {}
     }
     Ok(())
+}
+
+/// Tell the runtime which display is the main one, as a Mac app opens there.
+/// Wayland doesn't say, and SDL would take the one furthest left.
+fn main_display(cmd: &mut tokio::process::Command, want: &str) {
+    let all = ruvai_droid::window::monitors();
+    if let Some(m) = ruvai_droid::window::pick_monitor(&all, want) {
+        cmd.env("SDL_VIDEO_DISPLAY_PRIORITY", &m.name);
+    }
 }
 
 /// Start the Player in an account's prefix.
@@ -298,11 +326,12 @@ pub fn spawn(prefix: &Path, version: &str, uri: Option<&str>) -> Result<tokio::p
     }
     // A running game would write its own settings back over these.
     if processes(prefix).is_empty() {
-        if let Err(e) = apply_fps_cap(prefix, s.fps_cap) {
-            tracing::warn!("couldn't set Roblox's frame rate: {e:#}");
+        if let Err(e) = apply_game_settings(prefix, s.fps_cap, &s.window_mode) {
+            tracing::warn!("couldn't set Roblox's frame rate and window: {e:#}");
         }
     }
     let mut cmd = command(prefix, &s.mac)?;
+    main_display(&mut cmd, &s.game_display);
     if !s.mac.opengl {
         super::fx::adopt();
         cmd.envs(super::fx::environment(&crate::settings::settings().fx));
@@ -427,7 +456,9 @@ pub async fn launch_studio(target: StudioTarget, progress: &ProgressFn) -> Resul
     let version = ensure_studio(progress).await?;
     let prefix = studio_profile();
     ensure_private(&prefix)?;
-    let mut cmd = command(&prefix, &settings::settings().mac)?;
+    let s = settings::settings();
+    let mut cmd = command(&prefix, &s.mac)?;
+    main_display(&mut cmd, &s.game_display);
     cmd.arg(studio_app(&version));
     if studio_running() {
         // A second start hands a link (the end of a sign-in, usually) to the
@@ -484,19 +515,25 @@ mod tests {
         let p = std::env::temp_dir().join(format!("ruvai-fps-{}", std::process::id()));
         let dir = guest_home(&p).join("Library/Roblox");
         // Nothing to change before Roblox's first run.
-        apply_fps_cap(&p, 144).unwrap();
+        apply_game_settings(&p, 144, "windowed").unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("GlobalBasicSettings_13.xml");
         let xml = |v: i64| format!("<Item>\n\t<bool name=\"Fullscreen\">false</bool>\n\t<int name=\"FramerateCap\">{v}</int>\n</Item>\n");
         std::fs::write(&f, xml(-1)).unwrap();
         let after = |cap| {
-            apply_fps_cap(&p, cap).unwrap();
+            apply_game_settings(&p, cap, "windowed").unwrap();
             std::fs::read_to_string(&f).unwrap()
         };
         assert_eq!(after(9999), xml(9999));
         assert_eq!(after(0), xml(-1));
         // A choice made in the game stays.
         std::fs::write(&f, xml(120)).unwrap();
+        assert_eq!(after(0), xml(120));
+        // The window mode, both ways.
+        for mode in ["fullscreen", "borderless"] {
+            apply_game_settings(&p, 0, mode).unwrap();
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), xml(120).replace("false", "true"));
+        }
         assert_eq!(after(0), xml(120));
         std::fs::remove_dir_all(&p).unwrap();
     }

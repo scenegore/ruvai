@@ -280,10 +280,24 @@ fn register(spawned: engine::Spawned, user_id: u64, username: String, kind: Engi
     ensure_poller();
     events::emit(Event::InstancesChanged);
     tokio::spawn(async move {
-        let code = child.wait().await.ok().and_then(|s| s.code());
+        let code = child.wait().await.ok().and_then(exit_code);
         on_exit(pid, code);
     });
     info
+}
+
+/// The exit code, or for a client a crash signal ended, 128 + the signal as a
+/// shell has it. Other signals are someone closing it, not a crash.
+fn exit_code(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        const CRASHES: [i32; 6] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGABRT, libc::SIGTRAP];
+        if let Some(s) = status.signal() {
+            return CRASHES.contains(&s).then_some(128 + s);
+        }
+    }
+    status.code()
 }
 
 fn on_exit(pid: u32, code: Option<i32>) {
@@ -612,6 +626,17 @@ pub fn update_discord() {
 #[cfg(test)]
 mod crash_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_signal_is_a_crash_and_being_closed_is_not() {
+        use std::os::unix::process::ExitStatusExt;
+        let ended = |raw| exit_code(std::process::ExitStatus::from_raw(raw));
+        assert_eq!(ended(libc::SIGSEGV), Some(139));
+        assert_eq!(ended(libc::SIGTERM), None);
+        assert_eq!(ended(1 << 8), Some(1));
+        assert_eq!(ended(0), Some(0));
+    }
 
     #[test]
     fn rejoins_unless_the_display_died_or_it_keeps_crashing() {

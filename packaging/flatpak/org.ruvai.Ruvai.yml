@@ -3,9 +3,11 @@
 # (Uses network during the build for crates; a Flathub submission would vendor
 #  them with flatpak-cargo-generator instead.)
 app-id: org.ruvai.Ruvai
-runtime: org.freedesktop.Platform
-runtime-version: '26.08'
-sdk: org.freedesktop.Sdk
+# GNOME's rather than Freedesktop's for WebKitGTK, which Ruvai Mac shows web
+# pages with.
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: ruvai
@@ -13,10 +15,10 @@ finish-args:
   - --share=network
   - --share=ipc
   - --socket=wayland
-  # Ruvai Droid's game window is an X11 window (XWayland on Wayland).
+  # The game windows are X11 windows (XWayland on Wayland).
   - --socket=x11
   - --device=dri
-  # Ruvai Droid: sound and controllers.
+  # The games: sound and controllers.
   - --socket=pulseaudio
   - --device=input
   # Account key in the system key store.
@@ -30,13 +32,34 @@ build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
   build-args:
     - --share=network
-  env:
-    CARGO_HOME: /run/build/ruvai/cargo
 modules:
+  # Ruvai Mac's runtime: found next to ruvai.
+  - name: ruvai-mac
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/ruvai-mac/cargo
+        # Whole-program optimisation needs more memory than most computers have.
+        CARGO_PROFILE_RELEASE_LTO: 'off'
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    build-commands:
+      - cargo build --locked --release --bin rosemary
+      - install -Dm755 target/release/rosemary /app/bin/ruvai-mac
+    sources:
+      - type: dir
+        path: ../../runtimes/rosemary
+        skip:
+          - target
   - name: ruvai
     buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/ruvai/cargo
     build-commands:
-      - cargo build --release -p ruvai -p ruvai-droid --bin ruvai --bin ruvai-droid
+      - cargo build --locked --release -p ruvai -p ruvai-droid --bin ruvai --bin ruvai-droid
+      # The Vulkan layer: shaders and the menu in the game.
+      - cargo build --locked --release -p ruvai-fx
+      - install -Dm755 target/release/libruvai_fx.so /app/lib/libruvai_fx.so
       - install -Dm755 target/release/ruvai /app/bin/ruvai
       # The Ruvai Droid runtime: found next to ruvai.
       - install -Dm755 target/release/ruvai-droid /app/bin/ruvai-droid
@@ -51,3 +74,4 @@ modules:
           - target
           - build-dir
           - .flatpak-builder
+          - runtimes

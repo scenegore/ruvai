@@ -6,7 +6,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <description>
-    <p>Ruvai launches Roblox (on Linux, Roblox's Android app on Ruvai's own runtime, kept up to date automatically) with several accounts at once, FastFlags, mods, server finding, friends, trades and playtime stats.</p>
+    <p>Ruvai launches Roblox (on Linux, Roblox's Android app on Ruvai's own runtime, kept up to date automatically, or its macOS app) with several accounts at once, FastFlags, mods, server finding, friends, trades, playtime stats, shaders and a menu in the game.</p>
   </description>
   <launchable type="desktop-id">org.ruvai.Ruvai.desktop</launchable>
   <developer id="io.github.scenegore">

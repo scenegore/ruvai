@@ -30,7 +30,7 @@ flatpak install --user ruvai.flatpak
 flatpak run org.ruvai.Ruvai
 ```
 
-It needs the Freedesktop 26.08 runtime (`flatpak install flathub org.freedesktop.Platform//26.08` if Flatpak doesn't fetch it). Ruvai downloads Roblox itself on first start.
+It needs the GNOME 51 runtime (`flatpak install flathub org.gnome.Platform//51` if Flatpak doesn't fetch it). Ruvai downloads Roblox itself on first start.
 
 ## Build
 
@@ -45,16 +45,17 @@ On Linux, shaders and the menu in the game need the Vulkan layer beside `ruvai`:
 cargo build --release -p ruvai-fx
 ```
 
-Ruvai Mac is optional and has a workspace of its own. It needs a C compiler and SDL3's development files (3.4 or newer):
+Ruvai Mac is optional and has a workspace of its own. It needs a C compiler (for its memory allocator and encryption libraries, the parts that aren't Rust) and GStreamer's development files:
 
 ```sh
 (cd runtimes/rosemary && cargo build --locked --release --bin rosemary)
 cp runtimes/rosemary/target/release/rosemary target/release/ruvai-mac
 ```
 
-Flatpak:
+Flatpak, with all of the above in it:
 
 ```sh
+flatpak install flathub org.gnome.Sdk//51 org.freedesktop.Sdk.Extension.rust-stable//26.08
 flatpak run org.flatpak.Builder --user --install --force-clean build-dir packaging/flatpak/org.ruvai.Ruvai.yml
 flatpak run org.ruvai.Ruvai
 ```
@@ -72,7 +73,7 @@ Options:
 - `crates/ruvai`: the egui desktop app
 - `crates/ruvai-droid`: Ruvai Droid, the runtime that runs Roblox's Android app on x86-64 Linux (ELF loader, bionic and JNI in Rust, Vulkan on X11, input, sound, gamepads)
 - `crates/ruvai-fx`: the Vulkan layer that draws shaders and the menu in the game
-- `runtimes/rosemary`: the fork of Rosemary that Ruvai Mac is built from, from [QuadraHQ's fork](https://github.com/QuadraHQ/rosemary-fork) at `ffe752d3`. Ruvai's change to it is in `crates/sdl3/src/effects.rs`
+- `runtimes/rosemary`: the fork of Rosemary that Ruvai Mac is built from, from [QuadraHQ's fork](https://github.com/QuadraHQ/rosemary-fork) at `ffe752d3`. Ruvai's changes: the hook for the menu in the game (`crates/sdl3/src/effects.rs`), its C files rewritten in Rust, and OpenAL and unused tools removed
 
 ## License
 

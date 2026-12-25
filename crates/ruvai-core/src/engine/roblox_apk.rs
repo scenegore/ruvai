@@ -637,8 +637,9 @@ pub fn resume_updates() -> Result<()> {
     Ok(())
 }
 
-/// Check now and every few hours while Ruvai runs, if updates are on and
-/// Ruvai Droid is the engine. Idempotent.
+/// Check now and every few hours while Ruvai runs, if updates are on. Both the
+/// Android and the Mac version are kept up to date once they're installed; the
+/// one in use is also installed if it's missing. Idempotent.
 pub fn start_auto_update() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
@@ -646,14 +647,32 @@ pub fn start_auto_update() {
         let _ = std::fs::remove_dir_all(root().join(".download"));
         tokio::spawn(async {
             loop {
-                let s = settings::settings();
-                if s.auto_update && super::EngineKind::current() == super::EngineKind::Droid {
-                    let first_install = installed().is_none();
+                let first_install = installed().is_none();
+                if settings::settings().auto_update && (!first_install || super::EngineKind::current() == super::EngineKind::Droid) {
                     let r = if first_install { ensure(&super::no_progress()).await.map(Some) } else { check_and_update(&super::no_progress()).await };
                     match r {
                         Ok(Some(i)) => tracing::info!("Roblox {} installed from {}", i.version, i.source),
                         Ok(None) => {}
                         Err(e) => tracing::warn!("Roblox update check failed: {e:#}"),
+                    }
+                }
+                tokio::time::sleep(RECHECK).await;
+            }
+        });
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        tokio::spawn(async {
+            use super::player::{self, Os};
+            loop {
+                // An open game is using these files: look again soon.
+                if !crate::instances::list().is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+                    continue;
+                }
+                let wanted = player::installed_version(Os::Mac).is_some() || super::EngineKind::current() == super::EngineKind::MacOnLinux;
+                if settings::settings().auto_update && wanted {
+                    match player::ensure_installed(Os::Mac, &super::no_progress(), false).await {
+                        Ok(v) => tracing::info!("Roblox for Mac is at {v}"),
+                        Err(e) => tracing::warn!("Roblox for Mac update check failed: {e:#}"),
                     }
                 }
                 tokio::time::sleep(RECHECK).await;

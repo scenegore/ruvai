@@ -73,7 +73,8 @@ pub fn start() {
                     // Every minute: keep TLS connections alive.
                     warm_network().await;
                     // Every 10 minutes (and at start): engine + page cache.
-                    if n % 10 == 0 {
+                    // Not under an open game, whose files this writes to.
+                    if n % 10 == 0 && crate::instances::list().is_empty() {
                         warm_engine().await;
                         let files = engine_files();
                         let mb = tokio::task::spawn_blocking(move || preload(&files)).await.unwrap_or(0);

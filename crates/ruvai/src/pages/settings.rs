@@ -866,7 +866,7 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
         studio_card(app, ui);
     }
     rows_card(ui, |ui| {
-        let what = if current == EngineKind::Droid {
+        let what = if matches!(current, EngineKind::Droid | EngineKind::MacOnLinux) {
             "Checks for a new Roblox version when Ruvai starts and every 6 hours, and installs it in the background. A game that's running isn't touched; your next launch uses the new version. Off: keep the installed version until you check yourself."
         } else {
             "Download new Roblox versions in the background and before every launch. Off: keep using the installed version."
@@ -881,6 +881,8 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
         );
         if current == EngineKind::Droid {
             toggle_row(ui, false, "Console interface", "Roblox's TV interface, made for playing with a controller.", &mut s.console_ui);
+        }
+        if matches!(current, EngineKind::Droid | EngineKind::MacOnLinux) {
             // Its three options are too wide for the right-hand column.
             let line = ui.cursor();
             ui.painter().hline(line.left()..=line.left() + ui.available_width(), line.top(), Stroke::new(1.0, widgets::pal(ui).line));
@@ -888,7 +890,12 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(medium("Game window", 13.0));
-                ui.add(egui::Label::new(RichText::new("How Roblox opens. Borderless and full screen both cover the whole display, top bar included: borderless keeps Alt+Tab and notifications smooth, full screen hands the display to the game for the least delay. F11 switches in game either way.").size(12.0).color(widgets::pal(ui).mute)).wrap());
+                let what = if current == EngineKind::Droid {
+                    "How Roblox opens. Borderless and full screen both cover the whole display, top bar included: borderless keeps Alt+Tab and notifications smooth, full screen hands the display to the game for the least delay. F11 switches in game either way."
+                } else {
+                    "How Roblox opens. Borderless and full screen are the same with Ruvai Mac. An account's very first launch opens however Roblox chooses."
+                };
+                ui.add(egui::Label::new(RichText::new(what).size(12.0).color(widgets::pal(ui).mute)).wrap());
                 ui.add_space(8.0);
                 const MODES: [(&str, &str); 3] = [("windowed", "Windowed"), ("borderless", "Borderless"), ("fullscreen", "Full screen")];
                 let mut i = MODES.iter().position(|(id, _)| *id == s.window_mode).unwrap_or(0);
