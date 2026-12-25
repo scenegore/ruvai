@@ -1,0 +1,21 @@
+[package]
+name = "foundation"
+description = "Foundation, as methods on the classes CoreFoundation already registered."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exports.workspace = true
+objc.workspace = true
+corefoundation.workspace = true
+darwin.workspace = true
+prefix.workspace = true
+starnix.workspace = true
+static_init.workspace = true
+libc.workspace = true
+ureq.workspace = true
+fancy-regex = { version = "0.19.2", features = ["leftmost_longest"] }
+
+[lints]
+workspace = true

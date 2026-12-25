@@ -1,0 +1,20 @@
+[package]
+name = "coreaudio"
+description = "AudioUnit output, over SDL3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+exports.workspace = true
+corefoundation.workspace = true
+darwin.workspace = true
+libc.workspace = true
+sdl3.workspace = true
+static_init.workspace = true
+
+[dev-dependencies]
+sdl3 = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
