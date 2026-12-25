@@ -44,8 +44,9 @@ pub struct Settings {
     pub game_update_alerts: bool,
 
     // ── Ruvai-only ──────────────────────────────────────────────────────
-    /// Which engine runs the game: "auto", "windows-player", "mac-player"
-    /// or "droid" (Ruvai's own runtime for Roblox's Android app, Linux).
+    /// Which engine runs the game: "auto", "windows-player", "mac-player",
+    /// "droid" (Ruvai's own runtime for Roblox's Android app, Linux) or
+    /// "ruvai-mac" (Roblox's macOS app on Linux).
     /// An old "sober" setting falls back to the platform default.
     pub engine: String,
     /// Keep Roblox files, auth and DNS warm so launches start fast.
@@ -81,6 +82,94 @@ pub struct Settings {
     pub ui_sounds: bool,
     /// 0..1.
     pub ui_sound_volume: f32,
+    /// Ruvai Mac (Roblox's macOS app on Linux).
+    pub mac: MacPrefs,
+    /// Picture effects in the Linux runtimes.
+    pub fx: FxPrefs,
+}
+
+/// Picture effects, by the names the ruvai-fx layer reads. Everything but
+/// `enabled` at its default leaves the picture as it is.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxPrefs {
+    pub enabled: bool,
+    pub fxaa: bool,
+    pub sharpen: f32,
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub gamma: f32,
+    pub vibrance: f32,
+    pub temperature: f32,
+    pub vignette: f32,
+    pub grain: f32,
+    pub bloom: f32,
+    /// These three use the game's depth.
+    pub ao: f32,
+    pub reflect: f32,
+    pub dof: f32,
+    /// The name of a ReShade preset; empty for none.
+    pub preset: String,
+    /// The menu in the game, with or without effects.
+    pub overlay: bool,
+    /// What stays on screen while playing.
+    pub hud_fps: bool,
+    pub hud_clock: bool,
+    pub hud_played: bool,
+    pub hud_server: bool,
+    /// Top left, top right, bottom left, bottom right.
+    pub hud_corner: u8,
+    /// Show notifications in the game.
+    pub notices: bool,
+}
+
+impl Default for FxPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            fxaa: false,
+            sharpen: 0.0,
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            gamma: 1.0,
+            vibrance: 0.0,
+            temperature: 0.0,
+            vignette: 0.0,
+            grain: 0.0,
+            bloom: 0.0,
+            ao: 0.0,
+            reflect: 0.0,
+            dof: 0.0,
+            preset: String::new(),
+            overlay: true,
+            hud_fps: true,
+            hud_clock: true,
+            hud_played: false,
+            hud_server: false,
+            hud_corner: 2,
+            notices: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MacPrefs {
+    /// Draw with OpenGL instead of Vulkan.
+    pub opengl: bool,
+    /// Pace frames to the display.
+    pub display_sync: bool,
+    /// The desktop's own title bar instead of a Mac-style one.
+    pub system_title_bar: bool,
+    /// Show Roblox's Mac menus.
+    pub menu_bar: bool,
+    pub mangohud: bool,
+    /// Vulkan device as Mesa names it ("1002:67ef"); empty = automatic.
+    pub gpu: String,
+    /// Put in front of the runtime, e.g. "gamemoderun".
+    pub wrapper: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -142,6 +231,8 @@ impl Default for Settings {
             game_display: String::new(),
             ui_sounds: true,
             ui_sound_volume: 0.6,
+            mac: MacPrefs::default(),
+            fx: FxPrefs::default(),
         }
     }
 }
@@ -318,6 +409,8 @@ impl Default for SessionTimer {
 pub struct AppState {
     pub installed_version: Option<String>,
     pub installed_channel: Option<String>,
+    /// Ruvai Mac's Roblox Studio.
+    pub studio_version: Option<String>,
     pub active_user_id: Option<u64>,
     pub browser_tracker_id: Option<String>,
     pub onboarded: bool,
@@ -373,6 +466,18 @@ pub fn effective_flags(s: &Settings) -> BTreeMap<String, FlagValue> {
     flags
 }
 
+/// The FastFlags for the Mac version on Linux. Desktop Roblox drops flags that
+/// aren't on its server's list, and the view distance multiplier isn't on it,
+/// so a quality level locked to go with that would bring nothing here: quality
+/// is then the game's own setting.
+pub fn mac_flags(s: &Settings) -> BTreeMap<String, FlagValue> {
+    let mut flags = effective_flags(s);
+    if flags.remove("FIntFRMDrawDistanceScalePercent").is_some() {
+        flags.remove("DFIntDebugFRMQualityLevelOverride");
+    }
+    flags
+}
+
 /// Flags older Ruvai presets set that do nothing in game: the first four
 /// aren't in this Roblox engine at all, and the view-distance one is in the
 /// engine but not on Roblox's allowlist, so Roblox drops it.
@@ -423,6 +528,15 @@ pub fn flag_value_text(v: &FlagValue) -> String {
 #[cfg(test)]
 mod migrate_tests {
     use super::*;
+
+    #[test]
+    fn the_mac_version_isnt_locked_to_droids_low_quality() {
+        let mut s = Settings::default();
+        s.fast_flags.insert("DFIntDebugFRMQualityLevelOverride".into(), 1.into());
+        s.fast_flags.insert("FIntFRMDrawDistanceScalePercent".into(), 20000.into());
+        assert!(mac_flags(&s).is_empty());
+        assert_eq!(effective_flags(&s).len(), 2);
+    }
 
     #[test]
     fn dead_flags_are_dropped_and_real_ones_kept() {

@@ -216,6 +216,64 @@ fn steps(app: &mut App, st: &mut State, acc: &mut crate::pages::accounts::State,
     }
 }
 
+/// One of two choices side by side. True when clicked.
+fn choice(ui: &mut Ui, width: f32, selected: bool, enabled: bool, icon: &str, title: &str, desc: &str) -> bool {
+    let p = widgets::pal(ui);
+    let r = egui::Frame::new()
+        .fill(if selected { p.raise } else { egui::Color32::TRANSPARENT })
+        .stroke(Stroke::new(1.0, if selected { p.fg } else { p.line }))
+        .corner_radius(8)
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.set_width(width - 30.0);
+            ui.set_min_height(92.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.horizontal(|ui| {
+                    widgets::icon(ui, icon, 15.0, if selected { p.fg } else { p.dim });
+                    ui.label(widgets::medium(title, 13.0));
+                });
+                ui.add(egui::Label::new(RichText::new(desc).size(12.0).color(p.mute)).wrap().selectable(false));
+            });
+        })
+        .response;
+    let r = ui.interact(r.rect, ui.scope_id().with(title), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    if enabled && r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, title));
+    r.clicked()
+}
+
+/// Low-end or high-end computer, which picks the engine. Only where there's
+/// more than one to pick from.
+fn pc_step(st: &mut State, ui: &mut Ui, kind: EngineKind, running: bool) {
+    if !EngineKind::available().contains(&EngineKind::MacOnLinux) {
+        return;
+    }
+    h1(ui, "What kind of PC do you have?", 22.0);
+    body(ui, "This picks which version of Roblox to run. You can switch any time in Settings.");
+    ui.add_space(8.0);
+    let mut pick = kind;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let w = (ui.available_width() - 10.0) / 2.0;
+        if choice(ui, w, kind == EngineKind::Droid, !running, ic::CPU, "Low-end PC", "Roblox's Android version. Lightest to run, and can see far on the lowest graphics.") {
+            pick = EngineKind::Droid;
+        }
+        if choice(ui, w, kind == EngineKind::MacOnLinux, !running, ic::SPARKLES, "High-end PC", "Roblox's Mac version. The full desktop game with better graphics; needs a stronger graphics card.") {
+            pick = EngineKind::MacOnLinux;
+        }
+    });
+    if pick != kind {
+        SETTINGS.update(|s| s.engine = pick.id().into());
+        st.installed = false;
+        st.error = None;
+        *st.progress.lock() = None;
+    }
+    ui.add_space(20.0);
+}
+
 fn finish(app: &mut App, _st: &mut State) {
     STATE.update(|s| s.onboarded = true);
     app.onboarding = None;
@@ -235,6 +293,8 @@ fn engine_step(st: &mut State, ui: &mut Ui, ctx: &egui::Context) {
         }
     }
     let running = st.install.is_some();
+    pc_step(st, ui, kind, running);
+    let kind = EngineKind::current();
     // Ruvai Droid's copy of Roblox, when it's already there.
     let droid_version = (kind == EngineKind::Droid).then(engine::roblox_apk::installed).flatten().map(|i| i.version);
     if kind == EngineKind::Droid {

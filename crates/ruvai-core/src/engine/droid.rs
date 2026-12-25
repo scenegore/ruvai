@@ -141,6 +141,8 @@ pub fn spawn(home: &Path, apk: &Path, who: Option<&Who>, uri: Option<&str>) -> R
     };
     let s = crate::settings::settings();
     cmd.env("RUVAI_FPS_CAP", s.fps_cap.to_string());
+    super::fx::adopt();
+    cmd.envs(super::fx::environment(&crate::settings::settings().fx));
     cmd.env("RUVAI_CONSOLE_UI", if s.console_ui { "1" } else { "0" });
     cmd.env("RUVAI_WINDOW_MODE", &s.window_mode);
     cmd.env("RUVAI_DISPLAY", &s.game_display);

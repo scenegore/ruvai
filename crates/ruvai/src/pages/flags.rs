@@ -39,6 +39,13 @@ pub struct State {
     /// An emoji set being downloaded: (which, task).
     emoji_job: Option<(String, crate::rt::Task<()>)>,
     emoji_msg: Option<(bool, String)>,
+    /// When the choices made in the game were last looked for.
+    adopted: Option<std::time::Instant>,
+    /// Shader packs being fetched or unpacked: how many shaders came.
+    pack_job: Option<crate::rt::Task<usize>>,
+    preset_msg: Option<(bool, String)>,
+    /// What the chosen preset lacks, and its last run, looked up now and then.
+    preset_state: Option<(String, std::time::Instant, Vec<String>, Option<ruvai_core::engine::reshade::Report>)>,
 }
 
 fn saved(st: &mut State, note: &str) {
@@ -59,6 +66,12 @@ fn split_camel(s: &str) -> String {
 }
 
 pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
+    #[cfg(target_os = "linux")]
+    if st.adopted.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+        st.adopted = Some(std::time::Instant::now());
+        ruvai_core::engine::fx::adopt();
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
     let s = settings::settings();
     widgets::page_header(ui, "FastFlags & mods", Some("Changes are written to the client every time Ruvai launches Roblox."), |ui| {
         if btn(ui, Variant::Secondary, Some(ic::FOLDER_OPEN), "Open mods folder").clicked() {
@@ -71,6 +84,8 @@ pub fn show(app: &mut App, st: &mut State, ui: &mut Ui) {
         ui.add_space(16.0);
     }
     graphics(st, ui, &s);
+    #[cfg(target_os = "linux")]
+    shaders(st, ui, &s);
     skybox(st, ui, &s);
     fps(st, ui, &s);
     mod_tools(app, st, ui);
@@ -740,6 +755,192 @@ fn graphics(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
             }
         });
         saved(st, &format!("{}: {}. Applies to the next Roblox window you open.", e.title, if ci == 0 { "Default" } else { e.choices[ci - 1].0 }));
+    }
+    ui.add_space(16.0);
+}
+
+/// Looks to start from: name, then sharpen, contrast, saturation, vibrance,
+/// temperature, vignette, grain, bloom, ambient shadows, reflections, blur.
+#[cfg(target_os = "linux")]
+const LOOKS: [(&str, [f32; 11]); 7] = [
+    ("Neutral", [0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Crisp", [0.6, 1.05, 1.0, 0.15, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Vivid", [0.4, 1.1, 1.15, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Warm film", [0.2, 1.08, 0.95, 0.1, 0.35, 0.35, 0.2, 0.2, 0.0, 0.0, 0.0]),
+    ("Cold night", [0.3, 1.12, 0.85, 0.0, -0.45, 0.45, 0.1, 0.25, 0.0, 0.0, 0.0]),
+    ("Realistic", [0.3, 1.06, 1.05, 0.2, 0.05, 0.1, 0.0, 0.25, 0.7, 0.5, 0.0]),
+    ("Cinematic", [0.3, 1.1, 1.0, 0.2, 0.15, 0.3, 0.08, 0.35, 0.8, 0.6, 0.4]),
+];
+
+/// Picture effects for both Linux runtimes.
+#[cfg(target_os = "linux")]
+/// ReShade presets, run by Ruvai's own layer.
+fn reshade_presets(st: &mut State, ui: &mut Ui, fx: &mut settings::FxPrefs) {
+    use ruvai_core::engine::reshade;
+    let p = widgets::pal(ui);
+    if let Some(r) = st.pack_job.as_mut().and_then(|t| t.take()) {
+        st.pack_job = None;
+        st.preset_state = None;
+        st.preset_msg = Some(match r {
+            Ok(n) => (false, format!("Added {n} shaders.")),
+            Err(e) => (true, format!("Couldn't add the shaders: {e}")),
+        });
+    }
+    ui.label(medium("ReShade presets", 13.0));
+    ui.add(egui::Label::new(RichText::new("Import a preset's .ini file and pick it here. It runs after the effects above. A preset needs the shader packs it was made with, and heavy ones can halve your frame rate.").size(12.0).color(p.mute)).wrap());
+    ui.add_space(8.0);
+    let presets = reshade::presets();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        if widgets::pill(ui, "None", None, fx.preset.is_empty()).clicked() {
+            fx.preset.clear();
+        }
+        for name in &presets {
+            if widgets::pill(ui, name, None, fx.preset == *name).clicked() {
+                fx.preset = name.clone();
+            }
+        }
+    });
+    ui.add_space(10.0);
+    let busy = st.pack_job.is_some();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        if btn(ui, Variant::Secondary, Some(ic::PLUS), "Import preset").clicked() {
+            if let Some(path) = rfd::FileDialog::new().add_filter("ReShade preset", &["ini"]).pick_file() {
+                st.preset_msg = Some(match reshade::import_preset(&path) {
+                    Ok(name) => {
+                        fx.preset = name.clone();
+                        (false, format!("{name} is on."))
+                    }
+                    Err(e) => (true, format!("{e}")),
+                });
+                st.preset_state = None;
+            }
+        }
+        if !reshade::has_common() || busy {
+            let label = if busy { "Adding shaders…" } else { "Get common shader packs" };
+            if btn_ex(ui, Variant::Secondary, None, label, !busy).on_hover_text("ReShade's own, SweetFX, qUINT, prod80, OtisFX, Fubax, AstrayFX and FXShaders, from their authors' GitHub pages").clicked() {
+                st.pack_job = Some(crate::rt::Task::spawn(ui.ctx(), reshade::download_common()));
+            }
+        }
+        if btn_ex(ui, Variant::Secondary, Some(ic::FILE_ARCHIVE), "Import shader pack", !busy).clicked() {
+            if let Some(path) = rfd::FileDialog::new().add_filter("Zip", &["zip"]).pick_file() {
+                st.pack_job = Some(crate::rt::Task::spawn(ui.ctx(), async move { reshade::import_pack(&path) }));
+            }
+        }
+        if !fx.preset.is_empty() && btn(ui, Variant::Ghost, Some(ic::TRASH2), "Remove preset").clicked() {
+            st.preset_msg = Some(match reshade::remove_preset(&fx.preset) {
+                Ok(()) => (false, format!("{} removed.", fx.preset)),
+                Err(e) => (true, format!("{e}")),
+            });
+            fx.preset.clear();
+        }
+    });
+    if let Some((bad, msg)) = &st.preset_msg {
+        ui.add_space(8.0);
+        widgets::notice(ui, msg.clone(), *bad);
+    }
+    if fx.preset.is_empty() {
+        return;
+    }
+    if st.preset_state.as_ref().is_none_or(|s| s.0 != fx.preset || s.1.elapsed().as_secs() >= 2) {
+        st.preset_state = Some((fx.preset.clone(), std::time::Instant::now(), reshade::missing(&fx.preset), reshade::report(&fx.preset)));
+    }
+    let Some((_, _, missing, report)) = &st.preset_state else { return };
+    let say = |ui: &mut Ui, text: String| {
+        ui.add_space(8.0);
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.dim)).wrap());
+    };
+    if !missing.is_empty() {
+        say(ui, format!("This preset also needs shaders you don't have: {}.", missing.join(", ")));
+    }
+    if let Some(r) = report.as_ref().filter(|r| !r.failed.is_empty()) {
+        say(ui, format!("Last time {} of its effects ran. These didn't:", r.running.len()));
+        for (f, e) in &r.failed {
+            ui.add(egui::Label::new(RichText::new(format!("{f}: {e}")).monospace().size(11.0).color(p.mute)).wrap());
+        }
+    }
+}
+
+fn shaders(st: &mut State, ui: &mut Ui, s: &settings::Settings) {
+    use ruvai_core::engine::fx as layer;
+    let p = widgets::pal(ui);
+    let mut fx = s.fx.clone();
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        if layer::library().is_none() {
+            ui.label(medium("Shaders", 13.0));
+            ui.label(RichText::new("Ruvai's shader library isn't part of this build.").size(12.0).color(p.mute));
+            return;
+        }
+        widgets::toggle_row(ui, "Menu in the game", "Ctrl+Shift+E opens it: other servers and where they are, friends, chat, and the shaders below. It can also keep the frame rate and time on screen. Counts from the next time Roblox opens.", &mut fx.overlay);
+        ui.add_space(8.0);
+        widgets::toggle_row(ui, "Shaders", "Effects drawn over the finished picture, in Ruvai Droid and Ruvai Mac. Everything here changes while you play.", &mut fx.enabled);
+        if !fx.enabled {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for (name, v) in LOOKS {
+                let look = settings::FxPrefs {
+                    enabled: true,
+                    sharpen: v[0],
+                    contrast: v[1],
+                    saturation: v[2],
+                    vibrance: v[3],
+                    temperature: v[4],
+                    vignette: v[5],
+                    grain: v[6],
+                    bloom: v[7],
+                    ao: v[8],
+                    reflect: v[9],
+                    dof: v[10],
+                    brightness: 0.0,
+                    gamma: 1.0,
+                    ..fx.clone()
+                };
+                if widgets::pill(ui, name, None, fx == look).clicked() {
+                    fx = look;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        widgets::toggle_row(ui, "Smooth edges (FXAA)", "Softens jagged edges for very little GPU time.", &mut fx.fxaa);
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(RichText::new("Reflections, ambient shadows and background blur cost the most frame rate.").size(12.0).color(p.mute)).wrap());
+        ui.add_space(6.0);
+        egui::Grid::new("fx").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
+            for (name, v, lo, hi) in [
+                ("Reflections", &mut fx.reflect, 0.0, 1.0),
+                ("Ambient shadows", &mut fx.ao, 0.0, 1.0),
+                ("Background blur", &mut fx.dof, 0.0, 1.0),
+                ("Bloom", &mut fx.bloom, 0.0, 1.0),
+                ("Sharpen", &mut fx.sharpen, 0.0, 1.0),
+                ("Brightness", &mut fx.brightness, -0.5, 0.5),
+                ("Contrast", &mut fx.contrast, 0.5, 1.5),
+                ("Gamma", &mut fx.gamma, 0.5, 2.0),
+                ("Saturation", &mut fx.saturation, 0.0, 2.0),
+                ("Vibrance", &mut fx.vibrance, -1.0, 1.0),
+                ("Temperature", &mut fx.temperature, -1.0, 1.0),
+                ("Vignette", &mut fx.vignette, 0.0, 1.0),
+                ("Film grain", &mut fx.grain, 0.0, 1.0),
+            ] {
+                ui.label(RichText::new(name).size(12.0).color(p.dim));
+                ui.add(egui::Slider::new(v, lo..=hi).step_by(0.01).fixed_decimals(2));
+                ui.end_row();
+            }
+        });
+        ui.add_space(16.0);
+        widgets::line(ui);
+        ui.add_space(12.0);
+        reshade_presets(st, ui, &mut fx);
+    });
+    if fx != s.fx {
+        if let Err(e) = layer::save(&fx) {
+            tracing::warn!("couldn't save the shader settings: {e:#}");
+        }
+        SETTINGS.update(|x| x.fx = fx);
     }
     ui.add_space(16.0);
 }

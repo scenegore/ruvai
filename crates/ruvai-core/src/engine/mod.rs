@@ -4,16 +4,23 @@
 //!   launched by Ruvai (like Kuro).
 //! * `Droid`: Linux, Roblox's Android app run by Ruvai's own runtime
 //!   (ruvai-droid). Ruvai keeps the app up to date itself ([`roblox_apk`]).
+//! * `MacOnLinux`: Linux, Roblox's macOS app run by Ruvai's fork of Rosemary
+//!   ([`macrun`]).
 //!
 //! Adding an engine = a new variant here plus `prepare` and `spawn` arms.
 
 pub mod apksig;
 pub mod colorfont;
 pub mod emoji;
+#[cfg(target_os = "linux")]
+pub mod fx;
+pub mod reshade;
 pub mod icon_cache;
 pub mod roblox_apk;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod droid;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod macrun;
 pub mod modgen;
 pub mod mods;
 pub mod player;
@@ -73,6 +80,7 @@ pub enum EngineKind {
     WindowsPlayer,
     MacPlayer,
     Droid,
+    MacOnLinux,
 }
 
 impl EngineKind {
@@ -81,6 +89,7 @@ impl EngineKind {
             Self::WindowsPlayer => "windows-player",
             Self::MacPlayer => "mac-player",
             Self::Droid => "droid",
+            Self::MacOnLinux => "ruvai-mac",
         }
     }
 
@@ -89,6 +98,7 @@ impl EngineKind {
             Self::WindowsPlayer => "Roblox Player (Windows)",
             Self::MacPlayer => "Roblox Player (macOS)",
             Self::Droid => "Ruvai Droid (Android build)",
+            Self::MacOnLinux => "Ruvai Mac (macOS build)",
         }
     }
 
@@ -109,7 +119,11 @@ impl EngineKind {
         } else if cfg!(target_os = "macos") {
             vec![Self::MacPlayer]
         } else {
-            vec![Self::Droid]
+            let mut v = vec![Self::Droid];
+            if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+                v.push(Self::MacOnLinux);
+            }
+            v
         }
     }
 
@@ -118,12 +132,17 @@ impl EngineKind {
     }
 
     pub fn current() -> Self {
-        Self::from_id(&crate::settings::settings().engine)
+        // RUVAI_ENGINE tries another engine without changing the settings.
+        match std::env::var("RUVAI_ENGINE") {
+            Ok(id) if !id.is_empty() => Self::from_id(&id),
+            _ => Self::from_id(&crate::settings::settings().engine),
+        }
     }
 
-    /// One shared install (player) vs. one profile per account (Droid).
+    /// One shared install (player) vs. one profile per account (Droid, Mac on
+    /// Linux).
     pub fn per_account_profiles(self) -> bool {
-        matches!(self, Self::Droid)
+        matches!(self, Self::Droid | Self::MacOnLinux)
     }
 }
 
@@ -163,6 +182,16 @@ pub async fn prepare(kind: EngineKind, user_id: Option<u64>, progress: &Progress
             let v = player::ensure_installed(player::Os::Mac, progress, false).await?;
             Ok(Prepared::Player { os: player::Os::Mac, version: v })
         }
+        EngineKind::MacOnLinux => {
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                macrun::program()?;
+                let version = player::ensure_installed(player::Os::Mac, progress, false).await?;
+                Ok(Prepared::MacOnLinux { prefix: macrun::profile(user_id), version })
+            }
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            bail!("Ruvai Mac runs on x86-64 Linux only.")
+        }
         EngineKind::Droid => {
             let report = ruvai_droid::probe();
             if !report.can_run_games {
@@ -196,6 +225,8 @@ pub enum Prepared {
     Player { os: player::Os, version: String },
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     Droid { home: PathBuf, apk: PathBuf, who: Option<droid::Who> },
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    MacOnLinux { prefix: PathBuf, version: String },
 }
 
 /// Start the client with a roblox-player: URI (None = just open the app).
@@ -232,6 +263,11 @@ pub async fn spawn(p: &Prepared, uri: Option<&str>) -> Result<Spawned> {
             cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             let child = cmd.spawn()?;
             Ok(Spawned { child, log_dir: player::log_dir(*os), log_kind: LogKind::Player })
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        Prepared::MacOnLinux { prefix, version } => {
+            let child = macrun::spawn(prefix, version, uri)?;
+            Ok(Spawned { child, log_dir: macrun::log_dir(prefix), log_kind: LogKind::Player })
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         Prepared::Droid { home, apk, who } => {

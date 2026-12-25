@@ -548,30 +548,16 @@ pub fn start_profile(p: LaunchProfile) {
 pub fn hop(app: &mut App, pid: u32, user_id: u64, place_id: u64, current: Option<String>) {
     app.toast("info", "Server hop", "Looking for another server…");
     rt::spawn(async move {
-        let mut cursor = None;
-        let mut pick = None;
-        for _ in 0..3 {
-            match games::servers(place_id, cursor.as_deref(), false, false).await {
-                Ok((list, next)) => {
-                    let options: Vec<_> = list.into_iter().filter(|s| Some(&s.id) != current.as_ref() && s.playing < s.max_players).collect();
-                    if !options.is_empty() {
-                        pick = Some(options[rand_index(options.len())].id.clone());
-                        break;
-                    }
-                    cursor = next;
-                    if cursor.is_none() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    notify("error", "Server hop", e.to_string(), None);
-                    return;
-                }
+        let job = match games::other_server(place_id, current.as_deref()).await {
+            Ok(Some(j)) => j,
+            Ok(None) => {
+                notify("warning", "Server hop", "No other server has room right now.", None);
+                return;
             }
-        }
-        let Some(job) = pick else {
-            notify("warning", "Server hop", "No other server has room right now.", None);
-            return;
+            Err(e) => {
+                notify("error", "Server hop", e.to_string(), None);
+                return;
+            }
         };
         instances::mark_hopping(pid);
         instances::kill(pid);
@@ -582,10 +568,6 @@ pub fn hop(app: &mut App, pid: u32, user_id: u64, place_id: u64, current: Option
     });
 }
 
-fn rand_index(n: usize) -> usize {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0) as usize) % n.max(1)
-}
-
 /// Become (or stop being) the handler for roblox-player: / roblox: links.
 pub fn register_handler(on: bool) -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
@@ -593,7 +575,7 @@ pub fn register_handler(on: bool) -> anyhow::Result<()> {
         let apps = ruvai_core::paths::home().join(".local/share/applications");
         std::fs::create_dir_all(&apps)?;
         let desktop = apps.join("ruvai-links.desktop");
-        let schemes = ["x-scheme-handler/roblox-player", "x-scheme-handler/roblox"];
+        let schemes = ["x-scheme-handler/roblox-player", "x-scheme-handler/roblox", "x-scheme-handler/roblox-studio", "x-scheme-handler/roblox-studio-auth"];
         if on {
             // Remember the previous handlers to give links back later.
             for s in schemes {

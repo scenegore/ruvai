@@ -120,7 +120,7 @@ async fn warm_engine() {
 /// Files the game process reads at start.
 fn engine_files() -> Vec<PathBuf> {
     match EngineKind::current() {
-        EngineKind::WindowsPlayer | EngineKind::MacPlayer => {
+        EngineKind::WindowsPlayer | EngineKind::MacPlayer | EngineKind::MacOnLinux => {
             let Some(v) = settings::state().installed_version else { return vec![] };
             let dir = paths::versions().join(v);
             let mut out = vec![];

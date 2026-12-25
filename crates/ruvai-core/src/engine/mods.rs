@@ -120,9 +120,14 @@ pub fn collect(s: &Settings, generated: Option<&Path>, fonts: FontSource) -> Mod
         }
     }
     if let Some(name) = &s.mods.sky {
-        let dir = super::sky::dir(name);
+        let desktop = matches!(fonts, FontSource::Dir(_));
         for f in super::sky::FACES {
-            if let Ok(b) = std::fs::read(dir.join(format!("sky512_{f}.tex"))) {
+            if desktop {
+                match super::sky::desktop_face(name, f) {
+                    Ok(b) => drop(set.insert(super::sky::desktop_path(f), b)),
+                    Err(e) => tracing::warn!("sky {name}: {e:#}"),
+                }
+            } else if let Ok(b) = std::fs::read(super::sky::dir(name).join(format!("sky512_{f}.tex"))) {
                 set.insert(super::sky::overlay_path(f), b);
             }
         }

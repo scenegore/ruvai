@@ -473,9 +473,29 @@ impl App {
     }
 
     pub fn launch_raw(&mut self, uri: String) {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if ruvai_core::engine::macrun::is_studio_link(&uri) {
+            self.open_studio(ruvai_core::engine::macrun::StudioTarget::Link(uri));
+            return;
+        }
         let progress = self.progress_fn();
         let task = Task::spawn(&self.ctx, async move { instances::launch_raw_uri(&uri, progress).await });
         self.launches.push(("Browser".into(), task));
+    }
+
+    /// Open Roblox Studio through Ruvai Mac (downloading it the first time).
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn open_studio(&mut self, target: ruvai_core::engine::macrun::StudioTarget) {
+        if crate::shot::active() {
+            return;
+        }
+        let progress = self.progress_fn();
+        crate::rt::RT.spawn(async move {
+            if let Err(e) = ruvai_core::engine::macrun::launch_studio(target, &progress).await {
+                ruvai_core::events::notify("error", "Roblox Studio", format!("{e:#}"), None);
+            }
+        });
+        self.toast("info", "Roblox Studio", "Opening Studio. The first time, it downloads first.");
     }
 
     pub fn launching(&self) -> bool {

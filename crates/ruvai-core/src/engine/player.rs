@@ -180,21 +180,41 @@ async fn install_windows(version: &str, progress: &ProgressFn) -> Result<()> {
 }
 
 async fn install_mac(version: &str, progress: &ProgressFn) -> Result<()> {
+    install_mac_app(version, "RobloxPlayer.zip", "RobloxPlayer.app", progress).await
+}
+
+/// Download one of Roblox's Mac apps and unpack it into its version folder.
+pub(super) async fn install_mac_app(version: &str, package: &str, app: &str, progress: &ProgressFn) -> Result<()> {
     let arch = if cfg!(target_arch = "aarch64") { "mac/arm64/" } else { "mac/" };
-    progress(Progress::downloading(version, 0, 1, "Downloading RobloxPlayer".into()));
-    let data = fetch_first(&resource_urls(&format!("/{arch}{version}-RobloxPlayer.zip"))).await?;
+    progress(Progress::downloading(version, 0, 1, format!("Downloading {app}")));
+    let data = fetch_first(&resource_urls(&format!("/{arch}{version}-{package}"))).await?;
     let target = version_dir(version);
     std::fs::create_dir_all(&target)?;
-    let zip_path = paths::downloads().join(format!("{version}-RobloxPlayer.zip"));
+    let zip_path = paths::downloads().join(format!("{version}-{package}"));
     std::fs::write(&zip_path, data)?;
-    progress(Progress::extracting(version, 0, 1, "Extracting RobloxPlayer.app".into()));
-    // ditto keeps symlinks, permissions and the code signature intact.
-    let st = tokio::process::Command::new("ditto").arg("-xk").arg(&zip_path).arg(&target).status().await?;
+    progress(Progress::extracting(version, 0, 1, format!("Extracting {app}")));
+    let unpacked = unpack_mac(&zip_path, &target).await;
     let _ = std::fs::remove_file(&zip_path);
-    if !st.success() {
-        bail!("Extracting RobloxPlayer.app failed.");
-    }
-    Ok(())
+    unpacked.with_context(|| format!("Extracting {app} failed."))
+}
+
+/// ditto keeps symlinks, permissions and the code signature intact.
+#[cfg(target_os = "macos")]
+async fn unpack_mac(zip: &Path, target: &Path) -> Result<()> {
+    let st = tokio::process::Command::new("ditto").arg("-xk").arg(zip).arg(target).status().await?;
+    if st.success() { Ok(()) } else { Err(anyhow!("ditto: {st}")) }
+}
+
+/// The zip crate restores symlinks and permissions, and refuses entries that
+/// would land outside the folder.
+#[cfg(not(target_os = "macos"))]
+async fn unpack_mac(zip: &Path, target: &Path) -> Result<()> {
+    let (zip, target) = (zip.to_path_buf(), target.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(&zip)?))?.extract(&target)?;
+        Ok(())
+    })
+    .await?
 }
 
 fn hex(b: &[u8]) -> String {
@@ -266,7 +286,8 @@ pub fn apply_customizations(os: Os, version: &str) -> Result<()> {
     let s = settings::settings();
     let dir = client_settings_dir(os, version);
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("ClientAppSettings.json"), serde_json::to_vec_pretty(&settings::effective_flags(&s))?)?;
+    let flags = if cfg!(target_os = "linux") { settings::mac_flags(&s) } else { settings::effective_flags(&s) };
+    std::fs::write(dir.join("ClientAppSettings.json"), serde_json::to_vec_pretty(&flags)?)?;
     let root = content_root(os, version);
     let generated = if s.mod_generator.enabled { super::modgen::cached(version, &s.mod_generator) } else { None };
     let set = mods::collect(&s, generated.as_deref(), mods::FontSource::Dir(&root));
@@ -275,6 +296,10 @@ pub fn apply_customizations(os: Os, version: &str) -> Result<()> {
 }
 
 fn roblox_running() -> bool {
+    // On Linux the Mac player runs inside Ruvai's runtime program.
+    if cfg!(target_os = "linux") {
+        return super::process_running("ruvai-mac") || super::process_running("RobloxPlayer");
+    }
     super::process_running(if cfg!(windows) { "RobloxPlayerBeta.exe" } else { "RobloxPlayer" })
 }
 
@@ -286,7 +311,8 @@ fn remove_old_versions(keep: &str) {
     if let Ok(rd) = std::fs::read_dir(paths::versions()) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
-            if n != keep && n.starts_with("version-") {
+            // Studio's versions are looked after separately.
+            if n != keep && n.starts_with("version-") && !e.path().join("RobloxStudio.app").exists() {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }

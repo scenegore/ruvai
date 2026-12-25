@@ -18,6 +18,8 @@ pub mod discord;
 pub mod events;
 pub mod insights;
 pub mod instances;
+#[cfg(target_os = "linux")]
+pub mod overlay;
 pub mod playtime;
 pub mod regions;
 pub mod screenshots;

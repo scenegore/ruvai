@@ -114,6 +114,11 @@ pub fn mark_hopping(pid: u32) {
 
 pub fn kill(pid: u32) {
     REG.lock().expected.insert(pid);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if let Some(i) = get(pid).filter(|i| i.engine == EngineKind::MacOnLinux) {
+        engine::macrun::close(engine::macrun::profile((i.user_id != 0).then_some(i.user_id)));
+        return;
+    }
     engine::kill_pid(pid);
 }
 
@@ -294,6 +299,10 @@ fn on_exit(pid: u32, code: Option<i32>) {
         (t.info, crashed)
     };
     playtime::end(pid);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if snapshot.engine == EngineKind::MacOnLinux {
+        engine::macrun::clear_leftovers(&engine::macrun::profile((snapshot.user_id != 0).then_some(snapshot.user_id)));
+    }
     events::emit(Event::Activity(ActivityEvent {
         pid,
         user_id: snapshot.user_id,

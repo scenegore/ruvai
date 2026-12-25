@@ -56,6 +56,10 @@ pub fn custom_font() -> PathBuf {
 pub fn droid_profiles() -> PathBuf {
     root().join("DroidProfiles")
 }
+/// Per-account prefixes of Ruvai Mac.
+pub fn mac_profiles() -> PathBuf {
+    root().join("MacProfiles")
+}
 pub fn screenshots() -> PathBuf {
     root().join("Screenshots")
 }

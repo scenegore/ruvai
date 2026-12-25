@@ -751,8 +751,18 @@ pub fn pump() -> Events {
                 let held = BUTTONS.load(Ordering::SeqCst);
                 if e.kind() == MOTION_NOTIFY && CAPTURED.load(Ordering::SeqCst) {
                     if let Some((dx, dy)) = captured_motion(xl, w, px, py) {
-                        ev.input.push(Input::Relative { dx, dy });
+                        if !crate::fxmenu::moved_by(dx, dy, w.size()) {
+                            ev.input.push(Input::Relative { dx, dy });
+                        }
                     }
+                    continue;
+                }
+                // The shader menu, when it's open, has the mouse.
+                let taken = match e.kind() {
+                    MOTION_NOTIFY => crate::fxmenu::moved(x, y, w.size()),
+                    kind => crate::fxmenu::button(detail as u32, kind == BUTTON_PRESS),
+                };
+                if taken {
                     continue;
                 }
                 match (e.kind(), detail as u32) {
@@ -795,6 +805,15 @@ pub fn pump() -> Events {
             KEY_PRESS | KEY_RELEASE => {
                 let (state, keycode) = e.ints(10);
                 let evdev = (keycode as u32).saturating_sub(8);
+                let mut buf = [0 as c_char; 8];
+                let mut keysym: c_ulong = 0;
+                let n = (x.lookup_string)(&mut e, buf.as_mut_ptr(), buf.len() as c_int, &mut keysym, std::ptr::null_mut());
+                let text = if n > 0 { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, n as usize) }).into_owned() } else { String::new() };
+                // Printable characters only (no control codes).
+                let unicode = text.chars().next().filter(|c| !c.is_control()).map(|c| c as i32).unwrap_or(0);
+                if crate::fxmenu::key(evdev, e.kind() == KEY_PRESS, state as u32, char::from_u32(unicode as u32).filter(|c| *c != '\0')) {
+                    continue;
+                }
                 // F11: full screen (ours, not the app's).
                 const KEY_F11: u32 = 87;
                 if evdev == KEY_F11 {
@@ -805,12 +824,6 @@ pub fn pump() -> Events {
                     }
                     continue;
                 }
-                let mut buf = [0 as c_char; 8];
-                let mut keysym: c_ulong = 0;
-                let n = (x.lookup_string)(&mut e, buf.as_mut_ptr(), buf.len() as c_int, &mut keysym, std::ptr::null_mut());
-                let text = if n > 0 { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, n as usize) }).into_owned() } else { String::new() };
-                // Printable characters only (no control codes).
-                let unicode = text.chars().next().filter(|c| !c.is_control()).map(|c| c as i32).unwrap_or(0);
                 ev.input.push(Input::Key { down: e.kind() == KEY_PRESS, keycode: android_keycode(evdev), scancode: evdev as i32, meta: meta_state(state as u32), unicode, time_ms: now_ms() });
             }
             _ => {}

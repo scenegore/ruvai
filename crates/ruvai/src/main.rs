@@ -31,6 +31,11 @@ fn main() -> eframe::Result {
     let _guard = rt::RT.enter();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    {
+        ruvai_core::engine::fx::adopt();
+        ruvai_core::overlay::start();
+    }
     let uri = args.iter().find(|a| a.to_ascii_lowercase().starts_with("roblox")).cloned();
     let hidden = args.iter().any(|a| a == "--hidden");
     let start_page = args.iter().position(|a| a == "--page").and_then(|i| args.get(i + 1)).cloned();

@@ -858,6 +858,13 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
     if current == EngineKind::Droid {
         roblox_card(st, ui, ctx);
     }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if current == EngineKind::MacOnLinux {
+            mac_card(ui, s);
+        }
+        studio_card(app, ui);
+    }
     rows_card(ui, |ui| {
         let what = if current == EngineKind::Droid {
             "Checks for a new Roblox version when Ruvai starts and every 6 hours, and installs it in the background. A game that's running isn't touched; your next launch uses the new version. Off: keep the installed version until you check yourself."
@@ -913,6 +920,63 @@ fn engine_card(app: &mut App, st: &mut State, ui: &mut Ui, s: &mut Settings, ctx
             });
         }
     });
+}
+
+/// Ruvai Mac's own settings.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn mac_card(ui: &mut Ui, s: &mut Settings) {
+    let m = &mut s.mac;
+    rows_card(ui, |ui| {
+        row(ui, true, "Graphics", "Vulkan is faster. Try OpenGL if the game doesn't draw properly.", |ui| {
+            let mut i = usize::from(m.opengl);
+            if widgets::segmented(ui, &["Vulkan", "OpenGL"], &mut i) {
+                m.opengl = i == 1;
+            }
+        });
+        toggle_row(ui, false, "Match the display's refresh rate", "Paces the game to your screen. Off: as many frames as your computer can draw.", &mut m.display_sync);
+        toggle_row(ui, false, "Desktop title bar", "Uses your desktop's title bar instead of a Mac-style one.", &mut m.system_title_bar);
+        toggle_row(ui, false, "Mac menu bar", "Shows Roblox's Mac menus.", &mut m.menu_bar);
+        toggle_row(ui, false, "MangoHud", "Shows frame rate and load over the game, if MangoHud is installed.", &mut m.mangohud);
+        row(ui, false, "Graphics card", "Leave empty to pick automatically, or enter a Vulkan device ID such as 1002:67ef.", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut m.gpu).hint_text("Automatic").desired_width(180.0).margin(egui::Margin::symmetric(10, 7)));
+        });
+        row(ui, false, "Launch wrapper", "A command put in front of the game, such as gamemoderun.", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut m.wrapper).hint_text("None").desired_width(180.0).margin(egui::Margin::symmetric(10, 7)));
+        });
+    });
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn studio_card(app: &mut App, ui: &mut Ui) {
+    use ruvai_core::engine::macrun::{self, StudioTarget};
+    let p = widgets::pal(ui);
+    card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(medium("Roblox Studio", 13.0));
+        ui.add_space(2.0);
+        let line = if macrun::studio_running() {
+            "Studio is open."
+        } else if macrun::studio_version().is_some() {
+            "The macOS version, run by Ruvai Mac."
+        } else {
+            "The macOS version, run by Ruvai Mac. It downloads the first time you open it."
+        };
+        ui.label(RichText::new(line).size(12.0).color(p.mute));
+        ui.add_space(10.0);
+        let free = !macrun::studio_running();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if btn_ex(ui, Variant::Primary, None, "Open Studio", free).clicked() {
+                app.open_studio(StudioTarget::Start);
+            }
+            if btn_ex(ui, Variant::Secondary, None, "Open a place file", free).clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Roblox place", &["rbxl", "rbxlx"]).pick_file() {
+                    app.open_studio(StudioTarget::Place(path));
+                }
+            }
+        });
+    });
+    ui.add_space(16.0);
 }
 
 /// How the mods fit the installed version: checked once per session (and by

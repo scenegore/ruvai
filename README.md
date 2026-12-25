@@ -4,6 +4,8 @@ A Roblox launcher written in Rust, based on [Kuro](https://github.com/scenegore/
 
 - **Several accounts at once**: add accounts with Quick Login or a cookie, give them names and tags, launch any mix of them into the same server, and save launch profiles.
 - **FastFlags and mods**: a flag editor with presets and JSON import (including from Bloxstrap, Fishstrap and Voidstrap), plus cursor, sound, font and icon-recolour mods.
+- **Shaders** (Linux): reflections, ambient shadows, bloom, colour and more over the game, in Ruvai Droid and Ruvai Mac, plus ReShade presets and shader packs.
+- **Menu in the game** (Linux): Ctrl+Shift+E for the server and where it is, other servers, friends, chat and shaders, with frame rate and time on screen.
 - **Fast joins**: Ruvai keeps Roblox's files in memory, keeps connections open and fetches a sign-in ticket when you hover Play, so joining skips most of the waiting. No hidden Roblox process runs in the background.
 - **Everything Kuro has**: server browser with regions, best-fit server finder, server hop, rejoin after crash or disconnect, private servers, party, friends, chat, inbox, profiles, communities, trades, portfolio, marketplace with price alerts, outfits, playtime stats and yearly recap, Discord status, desktop notifications.
 - **Kuro backups**: restore `.kuro` backups (accounts, settings, mods, playtime) and import settings from a Kuro install.
@@ -15,6 +17,7 @@ A Roblox launcher written in Rust, based on [Kuro](https://github.com/scenegore/
 | Windows | The official Roblox player, downloaded from Roblox's servers | Ruvai holds Roblox's single-instance lock |
 | macOS   | The official Roblox app | `open -n` per account |
 | Linux (x86-64) | Ruvai Droid: Roblox's Android app on Ruvai's own runtime (`crates/ruvai-droid`) | Each account gets its own profile folder and session |
+| Linux (x86-64), optional | Ruvai Mac (experimental): Roblox's macOS app, and Studio, on a fork of [Rosemary](https://github.com/microlift/rosemary) | Each account gets its own macOS-shaped folder |
 
 On Linux, Ruvai keeps its own copy of Roblox's Android app (`Roblox/<version>/` in Ruvai's data folder). It downloads x86-64 builds from the APKPure mirror, checks for updates at start and every 6 hours, and installs them in the background (Settings › Roblox › "Update Roblox automatically"). Nothing is installed unless it passes APK Signature Scheme v2 verification against Roblox's pinned signing key, so the mirror can't substitute or modify the app. You can also install an APK or XAPK from a file, and roll back to the previous version.
 

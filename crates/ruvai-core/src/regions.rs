@@ -147,6 +147,11 @@ pub async fn server_joinable(place_id: u64, job_id: &str, cookie: &str) -> bool 
 
 static REGION_CACHE: LazyLock<Mutex<HashMap<String, Option<Location>>>> = LazyLock::new(Default::default);
 
+/// The region of a server that was looked up before.
+pub fn known(job_id: &str) -> Option<Location> {
+    REGION_CACHE.lock().get(job_id).cloned().flatten()
+}
+
 /// Region of one server (cached per job id).
 pub async fn region_of(place_id: u64, job_id: &str, cookie: &str) -> Result<Option<Location>> {
     if let Some(l) = REGION_CACHE.lock().get(job_id) {

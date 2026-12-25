@@ -16,9 +16,18 @@ use std::sync::LazyLock;
 
 pub static SESSION_ID: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
+tokio::task_local! {
+    static ACTING: u64;
+}
+
+/// Run something as an account other than the active one.
+pub async fn as_user<F: Future>(user_id: u64, f: F) -> F::Output {
+    ACTING.scope(user_id, f).await
+}
+
 /// The active account: (user id, cookie).
 pub fn active() -> Result<(u64, String)> {
-    let uid = crate::settings::state().active_user_id.ok_or_else(|| anyhow!("Add or pick an account first."))?;
+    let uid = ACTING.try_with(|u| *u).ok().or(crate::settings::state().active_user_id).ok_or_else(|| anyhow!("Add or pick an account first."))?;
     let cookie = ACCOUNTS.cookie_for(uid).ok_or_else(|| anyhow!("Add or pick an account first."))?;
     Ok((uid, cookie))
 }

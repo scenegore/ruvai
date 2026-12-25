@@ -417,6 +417,23 @@ pub async fn find_server(place_id: u64, group_size: u64, strategy: &str) -> Resu
     })
 }
 
+/// Some other public server with room.
+pub async fn other_server(place_id: u64, current: Option<&str>) -> Result<Option<String>> {
+    let mut cursor: Option<String> = None;
+    for _ in 0..3 {
+        let (list, next) = servers(place_id, cursor.as_deref(), false, false).await?;
+        let mut options: Vec<_> = list.into_iter().filter(|s| Some(&*s.id) != current && s.playing < s.max_players).collect();
+        if !options.is_empty() {
+            return Ok(Some(options.swap_remove(rand::random_range(0..options.len())).id));
+        }
+        cursor = next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok(None)
+}
+
 pub async fn resolve_share_link(code: &str) -> Result<(u64, String)> {
     let cookie = active_cookie();
     let v: Value = http::post(

@@ -25,6 +25,7 @@ pub mod manifest;
 pub mod android;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod window;
+mod fxmenu;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod vulkan;
 pub mod text;
