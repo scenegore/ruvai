@@ -19,6 +19,11 @@
     <category>Game</category>
   </categories>
   <releases>
+    <release version="0.2.0" date="2026-12-25">
+      <description>
+        <p>Ruvai Mac (experimental): play through Roblox's macOS app instead of its Android app. Shaders over the game, with ReShade presets. A menu in the game (Ctrl+Shift+E) with the server's location, other servers, friends, chat, frame rate and time played. Rejoining now works when a game is ended by a crash. A new icon.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-23">
       <description>
         <p>The arrows that page through your games on Home are no longer covered by the enlarged game art.</p>
