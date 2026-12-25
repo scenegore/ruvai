@@ -1,0 +1,24 @@
+[package]
+name = "ruvai-fx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Post-processing effects for Vulkan games, as a Vulkan layer"
+
+[lib]
+name = "ruvai_fx"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }
+naga = { version = "27.0.3", features = ["wgsl-in", "spv-out"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+# The menu in the game: laid out by egui, drawn by us.
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+
+[dev-dependencies]
+libloading = "0.8"
+ash = { version = "0.38", default-features = false, features = ["std", "loaded"] }

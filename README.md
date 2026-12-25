@@ -39,6 +39,19 @@ cargo build --release -p ruvai -p ruvai-droid
 ./target/release/ruvai
 ```
 
+On Linux, shaders and the menu in the game need the Vulkan layer beside `ruvai`:
+
+```sh
+cargo build --release -p ruvai-fx
+```
+
+Ruvai Mac is optional and has a workspace of its own. It needs a C compiler and SDL3's development files (3.4 or newer):
+
+```sh
+(cd runtimes/rosemary && cargo build --locked --release --bin rosemary)
+cp runtimes/rosemary/target/release/rosemary target/release/ruvai-mac
+```
+
 Flatpak:
 
 ```sh
@@ -58,6 +71,8 @@ Options:
 - `crates/ruvai-core`: accounts (AES-256-GCM, key in the system key store), Roblox web APIs, engines (Windows/macOS player, Ruvai Droid with the Roblox APK manager and signature check), launching, activity tracking from logs, warm start, playtime, backups
 - `crates/ruvai`: the egui desktop app
 - `crates/ruvai-droid`: Ruvai Droid, the runtime that runs Roblox's Android app on x86-64 Linux (ELF loader, bionic and JNI in Rust, Vulkan on X11, input, sound, gamepads)
+- `crates/ruvai-fx`: the Vulkan layer that draws shaders and the menu in the game
+- `runtimes/rosemary`: the fork of Rosemary that Ruvai Mac is built from, from [QuadraHQ's fork](https://github.com/QuadraHQ/rosemary-fork) at `ffe752d3`. Ruvai's change to it is in `crates/sdl3/src/effects.rs`
 
 ## License
 

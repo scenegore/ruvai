@@ -19,6 +19,13 @@ Roblox Account Manager by ic3w0lf22. Licensed under the GNU GPL v3.0.
 Ruvai Mac (`ruvai-mac`) is a build of a fork of Rosemary
 (<https://github.com/microlift/rosemary>), taken from QuadraHQ's fork
 (<https://github.com/QuadraHQ/rosemary-fork>). Licensed under the GNU GPL v3.0.
+Its source is in `runtimes/rosemary`, with its own `LICENSE` and
+`THIRD_PARTY_NOTICES.md`.
+
+## ReShade.fxh — CC0
+
+`crates/ruvai-fx/src/reshade/headers/ReShade.fxh` is ReShade's own header
+(<https://github.com/crosire/reshade-shaders>), in the public domain.
 
 ## Quadra — MIT
 

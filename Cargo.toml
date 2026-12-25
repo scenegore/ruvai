@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/ruvai-core", "crates/ruvai-droid", "crates/ruvai"]
+members = ["crates/ruvai-core", "crates/ruvai-droid", "crates/ruvai-fx", "crates/ruvai"]
+# A workspace of its own, with its own lock file.
+exclude = ["runtimes"]
 
 [workspace.package]
 version = "0.1.4"

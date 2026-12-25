@@ -1,5 +1,5 @@
 //! Picture effects ("shaders") in the Linux runtimes. Ruvai's own Vulkan
-//! layer (ruvai-fx, kept in its own repository) draws them over the finished
+//! layer (`crates/ruvai-fx`) draws them over the finished
 //! picture; this tells the Vulkan loader about it and hands it the settings,
 //! which it follows while the game runs.
 
