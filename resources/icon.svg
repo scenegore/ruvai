@@ -1,32 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
-  <!-- Ruvai: the diamond mark (an outline with a solid diamond inside) on a
-       dark tile, with a soft light from above. Same shape as brand.rs. -->
+  <!-- Ruvai: the diamond mark (an outline with a solid diamond inside) as a
+       violet neon light on a dark tile. Same shape as brand.rs. -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#26262c"/>
-      <stop offset="1" stop-color="#050507"/>
+      <stop offset="0" stop-color="#1a1030"/>
+      <stop offset="1" stop-color="#07040f"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
-      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.07"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
-    </radialGradient>
     <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
-      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0" stop-color="#fff" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="mark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#d4d4dc"/>
-    </linearGradient>
+    <filter id="blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
   </defs>
-  <!-- Tile, inset like GNOME's app icons, with a drop shadow under it. -->
-  <rect x="10" y="13" width="108" height="108" rx="24" fill="#000" opacity="0.28"/>
-  <rect x="8" y="8" width="112" height="112" rx="24" fill="url(#tile)"/>
-  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="23.25" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
-  <circle cx="64" cy="64" r="44" fill="url(#glow)"/>
-  <!-- The mark. -->
-  <path d="M64 30 L98 64 L64 98 L30 64 Z" fill="none" stroke="url(#mark)" stroke-width="6.5" stroke-linejoin="miter"/>
-  <path d="M64 51 L77 64 L64 77 L51 64 Z" fill="url(#mark)"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#tile)"/>
+  <rect x="8.75" y="8.75" width="110.5" height="110.5" rx="25.25" fill="none" stroke="url(#edge)" stroke-width="1.5"/>
+  <!-- The glow, then the mark. -->
+  <g filter="url(#blur)" opacity="0.9" stroke="#8b5cff" stroke-linejoin="round">
+    <path d="M64 31L97 64L64 97L31 64Z" fill="none" stroke-width="8"/>
+    <path d="M64 51L77 64L64 77L51 64Z" fill="#8b5cff" stroke-width="3"/>
+  </g>
+  <path d="M64 31L97 64L64 97L31 64Z" fill="none" stroke="#d9c8ff" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M64 52L76 64L64 76L52 64Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
 </svg>
