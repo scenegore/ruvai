@@ -36,7 +36,7 @@ fn main() {
     std::thread::spawn(move || {
         let (s, _) = listener.accept().unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-        let game = serde_json::json!({"re": "game", "ok": {"user": "ruvaitest", "name": "Murder Mystery 2", "place": 142823291, "job": "s0", "location": "Frankfurt, Germany", "joined": now - 4_000_000}});
+        let game = serde_json::json!({"re": "game", "ok": {"user": "player_one", "name": "Murder Mystery 2", "place": 142823291, "job": "s0", "location": "Frankfurt, Germany", "joined": now - 4_000_000}});
         writeln!(&s, "{game}").unwrap();
         writeln!(&s, "{}", serde_json::json!({"re": "notice", "ok": {"title": "A friend is playing", "body": "Murder Mystery 2"}})).unwrap();
         for line in BufReader::new(&s).lines() {
